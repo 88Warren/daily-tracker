@@ -12,6 +12,10 @@
     "start": "npm run start --workspace=server"
   },
   "devDependencies": {
-    "concurrently": "^10.0.7"
+    "concurrently": "^10.0.7",
+    "cross-spawn": "7.1.2"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2"
   }
 }
