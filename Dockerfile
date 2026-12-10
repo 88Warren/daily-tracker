@@ -45,6 +45,10 @@ FROM node:22-alpine AS production
 # Upgrade all packages to pick up security patches
 RUN apk upgrade --no-cache
 
+# npm is only needed in build stages; the runtime starts Node directly.
+RUN rm -rf /usr/local/lib/node_modules/npm \
+    && rm -f /usr/local/bin/npm /usr/local/bin/npx
+
 WORKDIR /app
 
 # Production server deps only.
