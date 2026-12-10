@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en-GB">
+<html lang="en-GB" data-theme="light">
 <head>
 <meta charset="utf-8">
 <title>Daily log</title>
@@ -55,7 +55,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .sg span{color:var(--mut);font-size:13px}
 .t{fill:var(--mut);font-size:10px}.gl{stroke:var(--ln);stroke-width:1}
 textarea{resize:vertical;font-size:14px}
-.hd.bk .nav button:not([data-a=goals]){display:none}
+.hd.bk .nav button:not([data-a=goals]):not([data-a=theme]){display:none}
 .li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-top:1px solid var(--ln);font-size:15px}
 .li span:first-child{flex:1}
 .x{border:0;background:none;color:var(--mut);cursor:pointer;font-size:20px;padding:0 4px;line-height:1}
@@ -100,7 +100,7 @@ const key=d=>d.toLocaleDateString('en-CA');
 const fd=k=>new Date(k+'T12:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'});
 const isDay=k=>/^\d{4}-\d\d-\d\d$/.test(k);
 let cur=new Date();cur.setHours(12,0,0,0);
-let days={},goals={kcal:2200,protein:140,water:2500,pu:50,units:14},tab='today',store,bm='w',lift={ex:'',kg:'',reps:''},act='Run',alcSel=0,books=[],pday=0,bk={f:'Book',s:'Reading'},xs=null,cx=null,supp=0,ghost=null,dg=null,tr={r:'month',y:new Date().getFullYear(),m:new Date().getMonth(),ex:''},ps={mode:'one',type:'w',date:''};
+let days={},goals={kcal:2200,protein:140,water:2500,pu:50,units:14,theme:'light'},tab='today',store,bm='w',lift={ex:'',kg:'',reps:''},act='Run',alcSel=0,books=[],pday=0,bk={f:'Book',s:'Reading'},xs=null,cx=null,supp=0,ghost=null,dg=null,tr={r:'month',y:new Date().getFullYear(),m:new Date().getMonth(),ex:''},ps={mode:'one',type:'w',date:''};
 const D=()=>days[key(cur)]||(days[key(cur)]={});
 const PRE=[['Pint of beer',568,4],['Pint of lager',568,5],['Pint of cider',568,4.5],['Bottle of beer',330,5],['Glass of wine',175,13],['Prosecco',125,11],['Spirit',25,40]];
 
@@ -113,6 +113,7 @@ async function initStore(){
     else if(id==='books')books=value.list||[];
     else if(isDay(id))days[id]=value;
   });
+  document.documentElement.dataset.theme=goals.theme==='dark'?'dark':'light';
   store={save:async(k,v)=>{
     const result=await fetch('/api/daily-log/'+encodeURIComponent(k),{
       method:'PUT',
@@ -352,7 +353,8 @@ function body(){
 function render(){
   const k=key(cur),isT=k===key(new Date());
   const title=isT?'Today':cur.toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'});
-  $('#app').innerHTML=`<div class="hd${tab==='books'||tab==='trends'?' bk':''}"><h1 data-a="today" title="Back to today">${tab==='books'?'Books':tab==='trends'?'Trends':title}</h1><div class="nav"><button class="ic" data-a="prev" aria-label="Previous day">‹</button><button class="ic" data-a="next" aria-label="Next day" ${isT?'disabled':''}>›</button><button class="ic" data-a="goals" aria-label="Goals">⚙</button></div></div>`+(tab==='today'?today():tab==='lift'?lifts():tab==='body'?body():tab==='trends'?trendsV():bookView());
+  const dark=goals.theme==='dark';
+  $('#app').innerHTML=`<div class="hd${tab==='books'||tab==='trends'?' bk':''}"><h1 data-a="today" title="Back to today">${tab==='books'?'Books':tab==='trends'?'Trends':title}</h1><div class="nav"><button class="ic" data-a="prev" aria-label="Previous day">‹</button><button class="ic" data-a="next" aria-label="Next day" ${isT?'disabled':''}>›</button><button class="ic" data-a="theme" aria-label="Switch to ${dark?'light':'dark'} mode" title="Switch to ${dark?'light':'dark'} mode">${dark?'☀':'☾'}</button><button class="ic" data-a="goals" aria-label="Goals">⚙</button></div></div>`+(tab==='today'?today():tab==='lift'?lifts():tab==='body'?body():tab==='trends'?trendsV():bookView());
   $('#tabs').innerHTML=[['today','Today'],['lift','Lift'],['body','Body'],['trends','Trends'],['books','Books']].map(t=>`<button class="${tab===t[0]?'on':''}" data-a="tab" data-v="${t[0]}">${t[1]}</button>`).join('');
 }
 function hint(){
@@ -369,6 +371,7 @@ document.addEventListener('click',e=>{
   const t=e.target.closest('[data-a]');if(!t)return;
   const a=t.dataset.a,v=t.dataset.v,d=D();
   if(a==='retry'){location.reload()}
+  else if(a==='theme'){goals.theme=goals.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=goals.theme;save('settings')}
   else if(a==='tab'){tab=v;render()}
   else if(a==='prev'||a==='next'){cur.setDate(cur.getDate()+(a==='next'?1:-1));render()}
   else if(a==='today'){cur=new Date();cur.setHours(12,0,0,0);render()}
