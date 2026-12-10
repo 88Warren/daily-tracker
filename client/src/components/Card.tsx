@@ -9,10 +9,9 @@ interface CardProps {
 
 const baseStyle: React.CSSProperties = {
   backgroundColor: 'var(--color-surface)',
-  borderRadius: 'var(--radius-lg)',
+  borderRadius: 'var(--radius-xl)',
   border: '1px solid var(--color-border)',
-  boxShadow: 'var(--shadow-sm)',
-  padding: 'var(--space-5)',
+  padding: '6px 16px 14px',
 }
 
 export function Card({ children, className = '', style, onClick }: CardProps) {

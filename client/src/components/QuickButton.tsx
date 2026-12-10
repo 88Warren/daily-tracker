@@ -12,7 +12,7 @@ interface QuickButtonProps {
 const variantStyles: Record<string, React.CSSProperties> = {
   primary: {
     backgroundColor: 'var(--color-accent)',
-    color: '#fff',
+    color: '#171717',
   },
   success: {
     backgroundColor: 'var(--color-success)',

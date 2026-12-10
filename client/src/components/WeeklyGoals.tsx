@@ -20,18 +20,24 @@ const GOAL_COLORS: Record<string, string> = {
 }
 
 export function WeeklyGoals() {
-  const [goals, setGoals]       = useState<WeeklyGoal[]>([])
+  const [goals, setGoals]         = useState<WeeklyGoal[]>([])
   const [weekStart, setWeekStart] = useState('')
-  const [weekEnd, setWeekEnd]   = useState('')
-  const [loading, setLoading]   = useState(true)
+  const [weekEnd, setWeekEnd]     = useState('')
+  const [loading, setLoading]     = useState(true)
+  const [error, setError]         = useState(false)
   const [weightsAdding, setWeightsAdding] = useState(false)
 
   const refresh = async () => {
-    const data = await getWeeklyGoals()
-    setGoals(data.goals)
-    setWeekStart(data.week_start)
-    setWeekEnd(data.week_end)
-    setLoading(false)
+    try {
+      const data = await getWeeklyGoals()
+      setGoals(data.goals)
+      setWeekStart(data.week_start)
+      setWeekEnd(data.week_end)
+    } catch {
+      setError(true)
+    } finally {
+      setLoading(false)
+    }
   }
 
   useEffect(() => { refresh() }, [])
@@ -51,8 +57,8 @@ export function WeeklyGoals() {
 
   return (
     <section>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 'var(--space-3)', marginBottom: 'var(--space-4)' }}>
-        <SectionTitle>This Week</SectionTitle>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 'var(--space-3)', marginBottom: 'var(--space-3)' }}>
+        <h2 style={sectionTitleStyle}>This Week</h2>
         {weekLabel && (
           <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>
             {weekLabel}
@@ -64,6 +70,8 @@ export function WeeklyGoals() {
         <div style={gridStyle}>
           {[0, 1, 2].map((i) => <SkeletonCard key={i} />)}
         </div>
+      ) : error ? (
+        <ErrorMsg />
       ) : (
         <div style={gridStyle}>
           {goals.map((goal) => (
@@ -97,18 +105,18 @@ function WeeklyGoalCard({ goal, onAddWeightsSession, weightsAdding }: WeeklyGoal
 
   return (
     <Card>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-5)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-5)', paddingTop: 'var(--space-2)' }}>
         <div style={{ flexShrink: 0 }}>
-          <ProgressRing value={goal.current} max={goal.target} size={72} strokeWidth={6} />
+          <ProgressRing value={goal.current} max={goal.target} size={68} strokeWidth={5} />
         </div>
 
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', marginBottom: 'var(--space-1)' }}>
             <span style={{ color }}>{GOAL_ICONS[goal.goal_key]}</span>
-            <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>{goal.label}</span>
+            <span style={{ fontSize: 'var(--text-sm)', fontWeight: 700 }}>{goal.label}</span>
           </div>
 
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)' }}>
+          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)', fontVariantNumeric: 'tabular-nums' }}>
             {displayValue} / {goal.target} {goal.unit}
           </div>
 
@@ -121,9 +129,9 @@ function WeeklyGoalCard({ goal, onAddWeightsSession, weightsAdding }: WeeklyGoal
                 style={{
                   padding: '2px 10px',
                   borderRadius: 'var(--radius-full)',
-                  border: '1.5px solid var(--color-accent)',
-                  backgroundColor: 'transparent',
-                  color: 'var(--color-accent)',
+                  border: '1px solid var(--color-border)',
+                  backgroundColor: 'var(--color-bg)',
+                  color: 'var(--color-accent-dark)',
                   fontSize: 'var(--text-xs)',
                   fontWeight: 500,
                   cursor: weightsAdding ? 'not-allowed' : 'pointer',
@@ -148,7 +156,7 @@ function StatusPill({ done, pct }: { done: boolean; pct: number }) {
         backgroundColor: 'var(--color-success-light)',
         color: 'var(--color-success)',
         borderRadius: 'var(--radius-full)',
-        fontSize: 'var(--text-xs)', fontWeight: 600,
+        fontSize: 'var(--text-xs)', fontWeight: 700,
       }}>
         ✓ Done
       </span>
@@ -158,8 +166,8 @@ function StatusPill({ done, pct }: { done: boolean; pct: number }) {
     <span style={{
       display: 'inline-flex', alignItems: 'center',
       padding: '2px 8px',
-      backgroundColor: 'var(--color-accent-light)',
-      color: 'var(--color-accent)',
+      backgroundColor: 'var(--color-surface-alt)',
+      color: 'var(--color-accent-dark)',
       borderRadius: 'var(--radius-full)',
       fontSize: 'var(--text-xs)', fontWeight: 500,
     }}>
@@ -168,16 +176,13 @@ function StatusPill({ done, pct }: { done: boolean; pct: number }) {
   )
 }
 
-function SectionTitle({ children }: { children: React.ReactNode }) {
-  return (
-    <h2 style={{
-      fontSize: 'var(--text-base)', fontWeight: 600,
-      color: 'var(--color-text-secondary)',
-      textTransform: 'uppercase', letterSpacing: '0.06em',
-    }}>
-      {children}
-    </h2>
-  )
+const sectionTitleStyle: React.CSSProperties = {
+  fontSize: 'var(--text-sm)',
+  fontWeight: 700,
+  color: 'var(--color-text-secondary)',
+  textTransform: 'uppercase',
+  letterSpacing: '0.06em',
+  margin: 0,
 }
 
 function SkeletonCard() {
@@ -185,14 +190,19 @@ function SkeletonCard() {
     <div style={{
       height: 100,
       backgroundColor: 'var(--color-surface)',
-      borderRadius: 'var(--radius-lg)',
+      borderRadius: 'var(--radius-xl)',
       border: '1px solid var(--color-border)',
+      animation: 'pulse 1.5s ease-in-out infinite',
     }} />
   )
 }
 
+function ErrorMsg() {
+  return <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>Server not reachable — start the server and refresh.</p>
+}
+
 const gridStyle: React.CSSProperties = {
   display: 'grid',
-  gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
+  gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
   gap: 'var(--space-4)',
 }

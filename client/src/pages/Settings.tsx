@@ -10,6 +10,7 @@ export function Settings() {
   const [yearlyGoals, setYearlyGoals] = useState<YearlyGoal[]>([])
   const [weeklyGoals, setWeeklyGoals] = useState<WeeklyGoal[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError]     = useState(false)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
 
@@ -50,6 +51,7 @@ export function Settings() {
         }
         setWeeklyEdits(we)
       })
+      .catch(() => setError(true))
       .finally(() => setLoading(false))
   }, [])
 
@@ -92,7 +94,9 @@ export function Settings() {
       </p>
 
       {loading ? (
-        <div style={{ height: 200, backgroundColor: 'var(--color-surface)', borderRadius: 'var(--radius-lg)' }} />
+        <div style={{ height: 200, backgroundColor: 'var(--color-surface)', borderRadius: 'var(--radius-lg)', animation: 'pulse 1.5s ease-in-out infinite' }} />
+      ) : error ? (
+        <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)' }}>Server not reachable — start the server and refresh.</p>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
           {/* Yearly targets */}
@@ -199,7 +203,7 @@ export function Settings() {
                 padding: '12px 28px',
                 borderRadius: 'var(--radius-md)',
                 backgroundColor: 'var(--color-accent)',
-                color: '#fff',
+                color: '#171717',
                 fontSize: 'var(--text-sm)',
                 fontWeight: 600,
                 cursor: saving ? 'not-allowed' : 'pointer',

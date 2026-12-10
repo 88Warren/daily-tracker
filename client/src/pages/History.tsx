@@ -12,10 +12,11 @@ import { format, parseISO, startOfYear, endOfYear } from 'date-fns'
 type TabId = 'weight' | 'bodyfat' | 'yearly'
 
 export function History() {
-  const [metrics, setMetrics]     = useState<BodyMetric[]>([])
+  const [metrics, setMetrics]         = useState<BodyMetric[]>([])
   const [yearlyGoals, setYearlyGoals] = useState<YearlyGoal[]>([])
-  const [loading, setLoading]     = useState(true)
-  const [activeTab, setActiveTab] = useState<TabId>('weight')
+  const [loading, setLoading]         = useState(true)
+  const [error, setError]             = useState(false)
+  const [activeTab, setActiveTab]     = useState<TabId>('weight')
 
   const year = new Date().getFullYear()
 
@@ -29,7 +30,8 @@ export function History() {
     ]).then(([metricsData, goalsData]) => {
       setMetrics(metricsData.metrics)
       setYearlyGoals(goalsData.goals)
-    }).finally(() => setLoading(false))
+    }).catch(() => setError(true))
+      .finally(() => setLoading(false))
   }, [])
 
   const weightData = metrics
@@ -85,7 +87,9 @@ export function History() {
       </div>
 
       {loading ? (
-        <div style={{ height: 300, backgroundColor: 'var(--color-surface)', borderRadius: 'var(--radius-lg)' }} />
+        <div style={{ height: 300, backgroundColor: 'var(--color-surface)', borderRadius: 'var(--radius-lg)', animation: 'pulse 1.5s ease-in-out infinite' }} />
+      ) : error ? (
+        <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)' }}>Server not reachable — start the server and refresh.</p>
       ) : (
         <>
           {activeTab === 'weight' && (

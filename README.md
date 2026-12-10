@@ -1,15 +1,13 @@
 # Tracker
 
-Personal goals and habits dashboard. Tracks yearly goals, weekly targets, daily habits, and body metrics.
+Personal health tracker for food, hydration, exercise, alcohol, workouts, body metrics, and reading.
 
 ## Stack
 
-- **Frontend**: React 18 + Vite + TypeScript
+- **Frontend**: Vite-served HTML, CSS, and JavaScript
 - **Backend**: Node.js + Express + TypeScript
-- **Database**: SQLite (via `better-sqlite3`)
-- **Charts**: Recharts
-- **Icons**: Lucide React
-- **CI/CD**: GitHub Actions → Docker Hub → VPS
+- **Database**: SQLite (via `better-sqlite3`), including daily tracker entries
+- **CI/CD**: GitHub Actions → Docker Hub → Helm chart → Kubernetes (k3s)
 
 ---
 
@@ -34,7 +32,7 @@ cp server/.env.example server/.env
 npm run dev
 ```
 
-Starts the Express server on `:3001` and the React client on `:3000` with hot reload. Open http://localhost:3000.
+Starts the Express server on `:3001` and the Vite client on `:3000`. Open http://localhost:3000.
 
 ### Tests
 
@@ -46,33 +44,9 @@ npm test --workspace=server
 
 ## What's tracked
 
-### Daily habits
-| Habit | Type |
-|---|---|
-| Drink-free day | Toggle |
-| Alcohol units | Value entry |
-| Weights session | Toggle |
-| Protein (g) | Value entry — 140–150g target |
-| Calories (kcal) | Value entry — ~2400 target |
-| Run miles | Value entry |
-| Walk miles | Value entry |
+The five bottom tabs provide daily food, water, press-ups, alcohol, and activity logging; a configurable four-day workout plan and set log; body-weight and body-fat trends; monthly/yearly summaries with past-data import; and a book/audiobook list.
 
-### Weekly goals (resets each Monday)
-| Goal | Target |
-|---|---|
-| Weights sessions | 4 |
-| Run miles | 6 |
-| Walk miles | 10 |
-
-### Yearly goals (2026)
-| Goal | Target | Direction |
-|---|---|---|
-| Alcohol units | <400 | Below |
-| Running | >280 miles | Above |
-| Tourist parkruns | 10 | Above |
-| Trelai parkruns | 16 | Above |
-| Audiobooks | 12 | Above |
-| Books | 16 | Above |
+Tracker data is stored in the server's SQLite database. The `/api/daily-log` endpoint reads all tracker records, and `PUT /api/daily-log/:key` saves a date, `settings`, or `books` record.
 
 ---
 
@@ -102,8 +76,9 @@ git push origin v1.0.0
 1. **check** job — type-checks client + server, runs server tests, verifies the client builds
 2. **deploy** job (only runs if check passes):
    - Builds a `linux/amd64` image and scans it with Trivy (blocks on CRITICAL CVEs)
-   - Builds and pushes a multi-arch (`amd64` + `arm64`) image to Docker Hub as `lmwcode/tracker:v1.0.0` and `:latest`
-   - SSHs into the VPS and runs `helm upgrade` to roll the new image tag into the Kubernetes cluster
+   - Builds and pushes a multi-arch (`amd64` + `arm64`) image to Docker Hub as `lmwcode/tracker:v1.x.x` and `:latest`
+   - Fires a `repository_dispatch` event to the `lmw-recovery-helmchart` repo, passing the new version tag
+   - The helm chart workflow picks up the event and runs `helm upgrade --set app.image.tag=v1.x.x` on the VPS
    - Health checks `https://tracker.lmwrecovery.co.uk/api/health`
 
 ### GitHub secrets required
@@ -112,11 +87,22 @@ Add these in **Settings → Secrets and variables → Actions**:
 
 | Secret | Value |
 |---|---|
-| `DOCKER_USERNAME` | Your Docker Hub username (`lmwcode`) |
+| `DOCKER_USERNAME` | Docker Hub username (`lmwcode`) |
 | `DOCKER_TOKEN` | Docker Hub access token (not your password) |
-| `VPS_HOST` | IP address of your VPS |
-| `VPS_USER` | SSH user on the VPS |
-| `VPS_SSH_KEY` | Private SSH key for the VPS user |
+| `HELMCHART_DISPATCH_TOKEN` | GitHub fine-grained PAT — see below |
+
+> **Note:** `VPS_HOST`, `VPS_USER`, and `VPS_SSH_KEY` are no longer needed in this repo. The VPS SSH credentials live only in the `lmw-recovery-helmchart` repo.
+
+### HELMCHART_DISPATCH_TOKEN
+
+This PAT allows the tracker workflow to trigger the helm chart workflow in the separate `lmw-recovery-helmchart` repo.
+
+To create or replace it:
+
+1. Go to GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained tokens**
+2. Set repository access to **`88Warren/lmw-recovery-helmchart`** only
+3. Grant **Contents: Read and write** permission (this is what the `repository_dispatch` API requires — not Actions)
+4. Add the token as `HELMCHART_DISPATCH_TOKEN` in this repo's secrets (Settings → Secrets and variables → Actions)
 
 Dependabot is configured to open PRs weekly for npm and GitHub Actions updates.
 
@@ -124,7 +110,7 @@ Dependabot is configured to open PRs weekly for npm and GitHub Actions updates.
 
 ## Deployment (Kubernetes / Helm)
 
-The app runs on the same k3s cluster as lmw-recovery, served at `tracker.lmwrecovery.co.uk`. The Helm chart lives in the `lmwrecovery-helmcharts` repo under `tracker/`.
+The app runs on the same k3s cluster as lmw-recovery, served at `tracker.lmwrecovery.co.uk`. The Helm chart lives in the `lmw-recovery-helmchart` repo under `tracker/`.
 
 ### DNS
 
@@ -139,6 +125,9 @@ cert-manager on the cluster will automatically issue a Let's Encrypt TLS certifi
 ### First deploy (run once on the VPS)
 
 ```bash
+# Create the namespace if it doesn't exist
+kubectl get namespace lmw-recovery || kubectl create namespace lmw-recovery
+
 # Create the secrets file (never commit this)
 cat > /opt/lmwrecovery/lmwrecovery-helmcharts/tracker/secrets.prod.yaml << 'EOF'
 secrets:
@@ -156,6 +145,33 @@ helm upgrade --install tracker-release \
 ```
 
 After that, all deploys happen automatically on `git tag` push.
+
+### Troubleshooting a failed deploy
+
+If the helm chart workflow times out (`context deadline exceeded`), the pod is not becoming ready. Check on the VPS:
+
+```bash
+# Pod state
+kubectl get pods -n lmw-recovery
+
+# Why it's not ready
+kubectl describe pod -n lmw-recovery -l app=tracker
+
+# Crash logs
+kubectl logs -n lmw-recovery -l app=tracker --previous
+```
+
+Common issues encountered during initial setup:
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `Could not locate the bindings file` for `better-sqlite3` | `--ignore-scripts` in production `npm ci` skipped native addon build | Copy `node_modules` from build stage in Dockerfile instead of reinstalling |
+| `gyp ERR! find Python` during Docker build | Alpine image missing Python/make/g++ needed by node-gyp | Add `RUN apk add --no-cache python3 make g++` to server-build stage |
+| `Error: ts-jest` incompatible with TypeScript 7 | `ts-jest@29` only supports TypeScript `<7` | Install `typescript@6` as `@typescript/typescript6` alias and set `compiler` in jest config |
+| `Option 'baseUrl' has been removed` | TypeScript 5.5+ dropped `baseUrl` | Remove `baseUrl`, prefix path mappings with `./` |
+| `Cannot find module for side-effect import of .css` | Missing `vite-env.d.ts` | Add `/// <reference types="vite/client" />` to `src/vite-env.d.ts` |
+| Startup probe returns 401 | Health check route registered after basic auth middleware | Move `/api/health` route to before `app.use(basicAuth(...))` |
+| Wildcard route crashes on startup | Express 5 no longer accepts `'*'` as a route pattern | Change `app.get('*', ...)` to `app.get('*path', ...)` |
 
 ---
 

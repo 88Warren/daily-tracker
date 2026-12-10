@@ -10,19 +10,19 @@ export function CalendarCard() {
   const [email, setEmail] = useState('')
   const [events, setEvents] = useState<CalendarEvent[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(false)
 
   useEffect(() => {
-    getCalendarStatus().then((s) => {
-      setConnected(s.connected)
-      setEmail(s.email || '')
-      if (s.connected) {
-        getCalendarToday(2)
-          .then((r) => setEvents(r.events))
-          .finally(() => setLoading(false))
-      } else {
-        setLoading(false)
-      }
-    })
+    getCalendarStatus()
+      .then((s) => {
+        setConnected(s.connected)
+        setEmail(s.email || '')
+        if (s.connected) {
+          return getCalendarToday(2).then((r) => setEvents(r.events))
+        }
+      })
+      .catch(() => setError(true))
+      .finally(() => setLoading(false))
 
     // Handle OAuth return via query param
     const params = new URLSearchParams(window.location.search)
@@ -53,7 +53,9 @@ export function CalendarCard() {
         )}
       </div>
 
-      {!connected ? (
+      {error ? (
+        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>Server not reachable — start the server and refresh.</p>
+      ) : !connected ? (
         <ConnectPrompt service="Google Calendar" authUrl={calendarAuthUrl()} />
       ) : loading ? (
         <SkeletonEvents />
@@ -142,7 +144,7 @@ function ConnectPrompt({ service, authUrl }: { service: string; authUrl: string 
           gap: 'var(--space-2)',
           padding: '8px 16px',
           backgroundColor: 'var(--color-accent)',
-          color: '#fff',
+          color: '#171717',
           borderRadius: 'var(--radius-md)',
           fontSize: 'var(--text-sm)',
           fontWeight: 500,

@@ -9,6 +9,7 @@ export function BodyMetrics() {
   const [latest, setLatest] = useState<BodyMetric | null>(null)
   const [latestBF, setLatestBF] = useState<BodyMetric | null>(null)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(false)
   const [weightInput, setWeightInput] = useState('')
   const [bfInput, setBfInput] = useState('')
   const [saving, setSaving] = useState(false)
@@ -19,6 +20,7 @@ export function BodyMetrics() {
         setLatest(r.latest)
         setLatestBF(r.latest_body_fat)
       })
+      .catch(() => setError(true))
       .finally(() => setLoading(false))
 
   useEffect(() => { refresh() }, [])
@@ -44,14 +46,16 @@ export function BodyMetrics() {
 
   return (
     <Card>
-      <div style={{ marginBottom: 'var(--space-4)' }}>
-        <h3 style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-          Body Metrics
+      <div style={{ marginBottom: 'var(--space-3)' }}>
+        <h3 style={{ fontSize: 'var(--text-base)', fontWeight: 700, margin: 0 }}>
+          Body metrics
         </h3>
       </div>
 
       {loading ? (
-        <div style={{ height: 60, backgroundColor: 'var(--color-bg)', borderRadius: 'var(--radius-md)' }} />
+        <div style={{ height: 60, backgroundColor: 'var(--color-bg)', borderRadius: 'var(--radius-md)', animation: 'pulse 1.5s ease-in-out infinite' }} />
+      ) : error ? (
+        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>Server not reachable — start the server and refresh.</p>
       ) : (
         <>
           {/* Stats */}
@@ -121,7 +125,7 @@ export function BodyMetrics() {
                 padding: '8px',
                 borderRadius: 'var(--radius-md)',
                 backgroundColor: 'var(--color-accent)',
-                color: '#fff',
+                color: '#171717',
                 fontSize: 'var(--text-sm)',
                 fontWeight: 500,
                 cursor: saving || (!weightInput && !bfInput) ? 'not-allowed' : 'pointer',

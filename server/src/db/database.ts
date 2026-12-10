@@ -52,6 +52,13 @@ export function initDb(): void {
       created_at      TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    -- Complete daily-log entries keyed by date, plus settings and reading list.
+    CREATE TABLE IF NOT EXISTS daily_log_data (
+      entry_key   TEXT PRIMARY KEY,
+      value       TEXT NOT NULL,
+      updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     -- Yearly goal targets (editable via settings)
     CREATE TABLE IF NOT EXISTS goal_targets (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,

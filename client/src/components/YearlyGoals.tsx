@@ -27,6 +27,7 @@ export function YearlyGoals() {
   const year = new Date().getFullYear()
   const [goals, setGoals] = useState<YearlyGoal[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(false)
   const [pendingKeys, setPendingKeys] = useState<Set<string>>(new Set())
   const [valueInputs, setValueInputs] = useState<Record<string, string>>({})
   const prevGoalsRef = useRef<YearlyGoal[]>([])
@@ -36,27 +37,24 @@ export function YearlyGoals() {
       particleCount: 120,
       spread: 70,
       origin: { y: 0.6 },
-      colors: ['#6366f1', '#10b981', '#f59e0b', '#ec4899'],
+      colors: ['#C6A15B', '#10b981', '#B4573C', '#8A6A2B'],
     })
   }
 
   const refresh = () =>
     getYearlyGoals(year)
       .then((r) => {
-        // Check if any goal just crossed 100% for the first time
         const prev = prevGoalsRef.current
         for (const g of r.goals) {
           const old = prev.find((p) => p.goal_key === g.goal_key)
-          if (old) {
-            // For 'above' goals: just crossed the target
-            if (g.direction === 'above' && old.current < g.target && g.current >= g.target) {
-              fireConfetti()
-            }
+          if (old && g.direction === 'above' && old.current < g.target && g.current >= g.target) {
+            fireConfetti()
           }
         }
         prevGoalsRef.current = r.goals
         setGoals(r.goals)
       })
+      .catch(() => setError(true))
       .finally(() => setLoading(false))
 
   useEffect(() => { refresh() }, [])
@@ -90,14 +88,16 @@ export function YearlyGoals() {
 
   return (
     <section>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 'var(--space-3)', marginBottom: 'var(--space-4)' }}>
-        <SectionTitle>{year} Goals</SectionTitle>
+      <div style={{ marginBottom: 'var(--space-3)' }}>
+        <h2 style={sectionTitleStyle}>{year} Goals</h2>
       </div>
 
       {loading ? (
         <div style={gridStyle}>
           {[0, 1, 2, 3, 4, 5].map((i) => <SkeletonCard key={i} />)}
         </div>
+      ) : error ? (
+        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>Server not reachable — start the server and refresh.</p>
       ) : (
         <div style={gridStyle}>
           {goals.map((goal) => (
@@ -278,7 +278,7 @@ function YearlyGoalCard({
               padding: '8px 14px',
               borderRadius: 'var(--radius-md)',
               backgroundColor: 'var(--color-accent)',
-              color: '#fff',
+              color: '#171717',
               fontSize: 'var(--text-sm)',
               fontWeight: 500,
               cursor: isPending || !inputValue ? 'not-allowed' : 'pointer',
@@ -294,18 +294,14 @@ function YearlyGoalCard({
   )
 }
 
-function SectionTitle({ children }: { children: React.ReactNode }) {
-  return (
-    <h2 style={{
-      fontSize: 'var(--text-base)',
-      fontWeight: 600,
-      color: 'var(--color-text-secondary)',
-      textTransform: 'uppercase',
-      letterSpacing: '0.06em',
-    }}>
-      {children}
-    </h2>
-  )
+
+const sectionTitleStyle: React.CSSProperties = {
+  fontSize: 'var(--text-sm)',
+  fontWeight: 700,
+  color: 'var(--color-text-secondary)',
+  textTransform: 'uppercase',
+  letterSpacing: '0.06em',
+  margin: 0,
 }
 
 function SkeletonCard() {
@@ -313,8 +309,9 @@ function SkeletonCard() {
     <div style={{
       height: 160,
       backgroundColor: 'var(--color-surface)',
-      borderRadius: 'var(--radius-lg)',
+      borderRadius: 'var(--radius-xl)',
       border: '1px solid var(--color-border)',
+      animation: 'pulse 1.5s ease-in-out infinite',
     }} />
   )
 }

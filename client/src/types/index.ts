@@ -47,6 +47,8 @@ export type HabitKey =
   | 'walk_miles'
   | 'protein_g'
   | 'calories'
+  | 'water_ml'
+  | 'pressups'
 
 // ── Body metrics ──────────────────────────────────────────────────────────────
 

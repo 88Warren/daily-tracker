@@ -48,6 +48,7 @@ export function ProgressBar({
             backgroundColor: getColor(),
             borderRadius: 'var(--radius-full)',
             transition: 'width var(--transition-base)',
+            overflow: 'hidden',
           }}
         />
 

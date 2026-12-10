@@ -8,6 +8,7 @@ import logsRouter from './routes/logs'
 import goalsRouter from './routes/goals'
 import metricsRouter from './routes/metrics'
 import calendarRouter from './routes/calendar'
+import dailyLogRouter from './routes/daily-log'
 
 dotenv.config()
 
@@ -44,6 +45,7 @@ app.use('/api/logs',     logsRouter)
 app.use('/api/goals',    goalsRouter)
 app.use('/api/metrics',  metricsRouter)
 app.use('/api/calendar', calendarRouter)
+app.use('/api/daily-log', dailyLogRouter)
 
 // ── SPA fallback (production) ─────────────────────────────────────────────────
 if (IS_PROD) {
