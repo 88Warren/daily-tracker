@@ -6,9 +6,17 @@ import basicAuth from 'express-basic-auth'
 import { initDb } from './db/database'
 import logsRouter from './routes/logs'
 import goalsRouter from './routes/goals'
+import customGoalsRouter from './routes/custom-goals'
+import layoutRouter from './routes/layout'
 import metricsRouter from './routes/metrics'
-import calendarRouter from './routes/calendar'
 import dailyLogRouter from './routes/daily-log'
+import foodRouter from './routes/food'
+import drinksRouter from './routes/drinks'
+import activitiesRouter from './routes/activities'
+import workoutsRouter from './routes/workouts'
+import booksRouter from './routes/books'
+import settingsRouter from './routes/settings'
+import trendsRouter from './routes/trends'
 
 dotenv.config()
 
@@ -41,11 +49,19 @@ if (IS_PROD) {
 }
 
 // ── API routes ────────────────────────────────────────────────────────────────
-app.use('/api/logs',     logsRouter)
-app.use('/api/goals',    goalsRouter)
-app.use('/api/metrics',  metricsRouter)
-app.use('/api/calendar', calendarRouter)
-app.use('/api/daily-log', dailyLogRouter)
+app.use('/api/logs',        logsRouter)
+app.use('/api/goals',       goalsRouter)
+app.use('/api/custom-goals', customGoalsRouter)
+app.use('/api/layout',      layoutRouter)
+app.use('/api/metrics',     metricsRouter)
+app.use('/api/daily-log',   dailyLogRouter)
+app.use('/api/food',        foodRouter)
+app.use('/api/drinks',      drinksRouter)
+app.use('/api/activities',  activitiesRouter)
+app.use('/api/workouts',    workoutsRouter)
+app.use('/api/books',       booksRouter)
+app.use('/api/settings',    settingsRouter)
+app.use('/api/trends',      trendsRouter)
 
 // ── SPA fallback (production) ─────────────────────────────────────────────────
 if (IS_PROD) {

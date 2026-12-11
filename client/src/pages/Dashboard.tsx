@@ -1,56 +1,69 @@
 import React from 'react'
-import { YearlyGoals } from '../components/YearlyGoals'
-import { WeeklyGoals } from '../components/WeeklyGoals'
-import { DailyHabits } from '../components/DailyHabits'
-import { BodyMetrics } from '../components/BodyMetrics'
-import { CalendarCard } from '../components/CalendarCard'
+import { CardGrid } from '../components/CardGrid'
+import type { CardItem } from '../components/CardGrid'
+import { useDailyHabits, habitItems } from '../components/DailyHabits'
+import { useFoodTotals, foodItems } from '../components/FoodSummary'
+import { useActivities, activityItems } from '../components/ActivityLog'
+import { useCustomGoals, customDayItems } from '../components/CustomGoals'
+import { AlcoholLog } from '../components/AlcoholLog'
+import { SettingsButton } from '../components/SettingsButton'
+import { PeriodButtons } from '../components/PeriodButtons'
+import { format } from 'date-fns'
+
+function getGreeting(): string {
+  const hour = new Date().getHours()
+  if (hour < 12) return 'Good morning'
+  if (hour < 17) return 'Good afternoon'
+  return 'Good evening'
+}
 
 const layoutStyle: React.CSSProperties = {
   maxWidth: 520,
   margin: '0 auto',
-  padding: '8px 16px 24px',
+  padding: '16px 16px 24px',
   display: 'flex',
   flexDirection: 'column',
   gap: 'var(--space-6)',
 }
 
 export function Dashboard() {
+  const todayDate = new Date()
+  const today = format(todayDate, 'yyyy-MM-dd')
+
+  const habits = useDailyHabits(today)
+  const food = useFoodTotals(today)
+  const activities = useActivities(today)
+  const custom = useCustomGoals()
+
+  // The default order; the saved layout (if any) takes over from here
+  const habit = habitItems(habits)
+  const items: CardItem[] = [
+    ...habit.filter((i) => i.id !== 'day:weights'),
+    ...foodItems(food),
+    { id: 'day:alcohol', node: <AlcoholLog date={today} /> },
+    ...habit.filter((i) => i.id === 'day:weights'),
+    ...activityItems(activities),
+    ...customDayItems(custom),
+  ]
+
   return (
     <main style={layoutStyle}>
-      {/* Daily habits — most time-sensitive */}
-      <DailyHabits />
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div>
+          <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 700, letterSpacing: '-0.01em', lineHeight: 1.1, color: 'var(--color-text-primary)' }}>
+            {getGreeting()}
+          </div>
+          <div style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)', marginTop: 2 }}>
+            {format(todayDate, 'EEEE d MMMM yyyy')}
+          </div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <PeriodButtons />
+          <SettingsButton />
+        </div>
+      </div>
 
-      {/* Weekly progress */}
-      <WeeklyGoals />
-
-      {/* Yearly goals */}
-      <YearlyGoals />
-
-      {/* Body metrics + calendar */}
-      <section>
-        <SectionTitle>Body</SectionTitle>
-        <BodyMetrics />
-      </section>
-
-      <section>
-        <SectionTitle>Upcoming</SectionTitle>
-        <CalendarCard />
-      </section>
+      <CardGrid page="today" items={items} loading={habits.loading} equalHeight />
     </main>
   )
-}
-
-function SectionTitle({ children }: { children: React.ReactNode }) {
-  return (
-    <h2 style={sectionTitleStyle}>{children}</h2>
-  )
-}
-
-const sectionTitleStyle: React.CSSProperties = {
-  fontSize: 'var(--text-sm)',
-  fontWeight: 700,
-  color: 'var(--color-text-secondary)',
-  textTransform: 'uppercase',
-  letterSpacing: '0.06em',
-  marginBottom: 'var(--space-3)',
 }

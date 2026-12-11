@@ -3,6 +3,7 @@ import { getDb } from '../db/database'
 import { getISOWeekBounds } from '../utils/dates'
 
 const router = Router()
+const KM_PER_MILE = 1.60934
 
 // ── Yearly goals ─────────────────────────────────────────────────────────────
 
@@ -40,6 +41,31 @@ router.get('/yearly', (req: Request, res: Response) => {
     .get(String(year)) as { total: number }
 
   totalsMap['alcohol_units'] = (totalsMap['alcohol_units'] || 0) + (alcoholFromLogs?.total || 0)
+
+  // Running miles roll up from logged Run activities (stored in km)
+  const runKm = db
+    .prepare(`
+      SELECT COALESCE(SUM(km), 0) as total
+      FROM activity_entries
+      WHERE type = 'Run' AND strftime('%Y', date) = ?
+    `)
+    .get(String(year)) as { total: number }
+  totalsMap['running_miles'] =
+    (totalsMap['running_miles'] || 0) + Math.round((runKm.total / KM_PER_MILE) * 10) / 10
+
+  // Books and audiobooks roll up from the finished-books list
+  const finishedBooks = db
+    .prepare(`
+      SELECT format, COUNT(*) as count
+      FROM books
+      WHERE status = 'Finished' AND finished_at IS NOT NULL AND strftime('%Y', finished_at) = ?
+      GROUP BY format
+    `)
+    .all(String(year)) as Array<{ format: string; count: number }>
+  for (const f of finishedBooks) {
+    const key = f.format === 'Audiobook' ? 'audiobooks' : 'books'
+    totalsMap[key] = (totalsMap[key] || 0) + f.count
+  }
 
   // Count drink-free days for the year
   const drinkFreeDays = db
@@ -151,10 +177,22 @@ router.get('/weekly', (req: Request, res: Response) => {
     `)
     .get(start, end) as { total: number }
 
+  // Run and walk miles also roll up from logged activities (stored in km)
+  const activityMiles = (type: string): number => {
+    const row = db
+      .prepare(`
+        SELECT COALESCE(SUM(km), 0) as total
+        FROM activity_entries
+        WHERE type = ? AND date >= ? AND date <= ?
+      `)
+      .get(type, start, end) as { total: number }
+    return Math.round((row.total / KM_PER_MILE) * 10) / 10
+  }
+
   const actuals: Record<string, number> = {
     weights_sessions: weightsSessions?.count || 0,
-    run_miles: runMiles?.total || 0,
-    walk_miles: walkMiles?.total || 0,
+    run_miles: (runMiles?.total || 0) + activityMiles('Run'),
+    walk_miles: (walkMiles?.total || 0) + activityMiles('Walk'),
   }
 
   const goals = (targets as Array<Record<string, unknown>>).map((t) => ({

@@ -1,0 +1,130 @@
+import request from 'supertest'
+import app from '../index'
+import { getDb } from '../db/database'
+
+const DATE = '2026-03-11' // a Wednesday; its ISO week is 2026-03-09 to 2026-03-15
+
+afterEach(() => {
+  const db = getDb()
+  db.prepare('DELETE FROM custom_goal_logs').run()
+  db.prepare('DELETE FROM custom_goals').run()
+  db.prepare("DELETE FROM activity_entries WHERE date LIKE '2026-03-%'").run()
+  db.prepare("DELETE FROM books WHERE title LIKE 'TEST %'").run()
+})
+
+async function createGoal(body: Record<string, unknown>) {
+  const res = await request(app).post('/api/custom-goals').send(body)
+  expect(res.status).toBe(201)
+  return res.body as { id: number }
+}
+
+describe('custom goals: create and validate', () => {
+  it('creates a daily goal with defaults', async () => {
+    const goal = await createGoal({ period: 'day', label: 'Stretch', unit: 'min', target: 10 })
+    const list = await request(app).get(`/api/custom-goals?date=${DATE}`)
+    const found = list.body.goals.find((g: any) => g.id === goal.id)
+    expect(found).toMatchObject({ label: 'Stretch', input_type: 'counter', display: 'ring', rollup: true, current: 0 })
+  })
+
+  it('rejects bad input', async () => {
+    expect((await request(app).post('/api/custom-goals').send({ period: 'month', label: 'x', target: 1 })).status).toBe(400)
+    expect((await request(app).post('/api/custom-goals').send({ period: 'day', label: '', target: 1 })).status).toBe(400)
+    expect((await request(app).post('/api/custom-goals').send({ period: 'day', label: 'x', target: 0 })).status).toBe(400)
+    expect((await request(app).post('/api/custom-goals').send({ period: 'day', label: 'x', target: 1, display: 'pie' })).status).toBe(400)
+  })
+
+  it('only allows yearly goals to be fed, and only by a daily/weekly goal', async () => {
+    const daily = await createGoal({ period: 'day', label: 'Read', target: 1 })
+    const yearly = await createGoal({ period: 'year', label: 'Pages', target: 100 })
+    const bad = await request(app).post('/api/custom-goals').send({ period: 'day', label: 'x', target: 1, fed_by_id: daily.id })
+    expect(bad.status).toBe(400)
+    const chained = await request(app).post('/api/custom-goals').send({ period: 'year', label: 'y', target: 1, fed_by_id: yearly.id })
+    expect(chained.status).toBe(400)
+  })
+})
+
+describe('custom goals: logging and roll-ups', () => {
+  it('adjusts a day total with delta and never goes below zero', async () => {
+    const g = await createGoal({ period: 'day', label: 'Stretch', target: 10 })
+    await request(app).post(`/api/custom-goals/${g.id}/log`).send({ date: DATE, delta: 5 })
+    await request(app).post(`/api/custom-goals/${g.id}/log`).send({ date: DATE, delta: 3 })
+    let list = await request(app).get(`/api/custom-goals?date=${DATE}`)
+    expect(list.body.goals[0].current).toBe(8)
+    await request(app).post(`/api/custom-goals/${g.id}/log`).send({ date: DATE, delta: -20 })
+    list = await request(app).get(`/api/custom-goals?date=${DATE}`)
+    expect(list.body.goals[0].current).toBe(0)
+  })
+
+  it('clamps toggle goals to 0 or 1', async () => {
+    const g = await createGoal({ period: 'day', label: 'Vitamins', target: 1, input_type: 'toggle' })
+    await request(app).post(`/api/custom-goals/${g.id}/log`).send({ date: DATE, delta: 5 })
+    const list = await request(app).get(`/api/custom-goals?date=${DATE}`)
+    expect(list.body.goals[0].current).toBe(1)
+  })
+
+  it('rolls daily logs up into the week total (Mon-Sun only)', async () => {
+    const g = await createGoal({ period: 'day', label: 'Stretch', target: 10 })
+    for (const date of ['2026-03-09', '2026-03-11', '2026-03-15', '2026-03-16', '2026-03-08']) {
+      await request(app).post(`/api/custom-goals/${g.id}/log`).send({ date, delta: 2 })
+    }
+    const list = await request(app).get(`/api/custom-goals?date=${DATE}`)
+    const goal = list.body.goals[0]
+    expect(goal.week_total).toBe(6) // 9th, 11th, 15th; not the 8th or 16th
+    expect(goal.week_target).toBe(70)
+  })
+
+  it('feeds a yearly goal from a daily goal and reports this month', async () => {
+    const daily = await createGoal({ period: 'day', label: 'Steps (k)', target: 10 })
+    const yearly = await createGoal({ period: 'year', label: 'Total steps', target: 1000, fed_by_id: daily.id })
+    await request(app).post(`/api/custom-goals/${daily.id}/log`).send({ date: '2026-03-11', delta: 4 })
+    await request(app).post(`/api/custom-goals/${daily.id}/log`).send({ date: '2026-02-11', delta: 6 })
+    const list = await request(app).get(`/api/custom-goals?date=${DATE}`)
+    const y = list.body.goals.find((g: any) => g.id === yearly.id)
+    expect(y.current).toBe(10)
+    expect(y.month_total).toBe(4)
+    expect(y.fed_by_label).toBe('Steps (k)')
+  })
+
+  it('makes fed goals manual again when the source goal is deleted', async () => {
+    const daily = await createGoal({ period: 'day', label: 'Src', target: 1 })
+    const yearly = await createGoal({ period: 'year', label: 'Dest', target: 10, fed_by_id: daily.id })
+    expect((await request(app).delete(`/api/custom-goals/${daily.id}`)).status).toBe(200)
+    const list = await request(app).get(`/api/custom-goals?date=${DATE}`)
+    expect(list.body.goals.find((g: any) => g.id === yearly.id).fed_by_id).toBeNull()
+  })
+
+  it('updates fields and returns 404 for unknown goals', async () => {
+    const g = await createGoal({ period: 'week', label: 'Gym', target: 3 })
+    const put = await request(app).put(`/api/custom-goals/${g.id}`).send({ target: 4, display: 'bar' })
+    expect(put.body).toMatchObject({ target: 4, display: 'bar' })
+    expect((await request(app).put('/api/custom-goals/99999').send({ target: 4 })).status).toBe(404)
+    expect((await request(app).post('/api/custom-goals/99999/log').send({ delta: 1 })).status).toBe(404)
+  })
+})
+
+describe('built-in roll-ups', () => {
+  it('counts logged runs and walks in the weekly goals (km converted to miles)', async () => {
+    const db = getDb()
+    const insert = db.prepare('INSERT INTO activity_entries (date, type, km, minutes) VALUES (?, ?, ?, 0)')
+    insert.run('2026-03-10', 'Run', 1.60934 * 3)
+    insert.run('2026-03-12', 'Walk', 1.60934 * 2)
+    insert.run('2026-03-20', 'Run', 1.60934 * 9) // another week
+    const res = await request(app).get('/api/goals/weekly?week=2026-W11')
+    const byKey = Object.fromEntries(res.body.goals.map((g: any) => [g.goal_key, g.current]))
+    expect(byKey.run_miles).toBe(3)
+    expect(byKey.walk_miles).toBe(2)
+  })
+
+  it('counts finished books and audiobooks in the yearly goals', async () => {
+    const before = await request(app).get('/api/goals/yearly?year=2026')
+    const get = (body: any, key: string) => body.goals.find((g: any) => g.goal_key === key).current
+    const db = getDb()
+    const insert = db.prepare("INSERT INTO books (title, format, status, finished_at) VALUES (?, ?, 'Finished', ?)")
+    insert.run('TEST one', 'Book', '2026-03-01')
+    insert.run('TEST two', 'Audiobook', '2026-03-02')
+    insert.run('TEST old', 'Book', '2025-12-31')
+    const after = await request(app).get('/api/goals/yearly?year=2026')
+    expect(get(after.body, 'books')).toBe(get(before.body, 'books') + 1)
+    expect(get(after.body, 'audiobooks')).toBe(get(before.body, 'audiobooks') + 1)
+  })
+})

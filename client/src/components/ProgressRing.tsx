@@ -1,3 +1,7 @@
+/** The ring size used on every dashboard card. */
+export const RING_SIZE = 104
+export const RING_STROKE = 7
+
 interface ProgressRingProps {
   value: number
   max: number
@@ -5,6 +9,7 @@ interface ProgressRingProps {
   strokeWidth?: number
   label?: string
   sublabel?: string
+  hideMax?: boolean
 }
 
 export function ProgressRing({
@@ -14,6 +19,7 @@ export function ProgressRing({
   strokeWidth = 7,
   label,
   sublabel,
+  hideMax = false,
 }: ProgressRingProps) {
   const radius = (size - strokeWidth) / 2
   const circumference = 2 * Math.PI * radius
@@ -21,7 +27,7 @@ export function ProgressRing({
   const offset = circumference * (1 - pct)
 
   const color =
-    pct >= 1 ? 'var(--color-success)' :
+    pct >= 1 ? 'var(--color-accent)' :
     pct >= 0.5 ? 'var(--color-accent)' :
     'var(--color-accent)'
 
@@ -70,12 +76,14 @@ export function ProgressRing({
             justifyContent: 'center',
           }}
         >
-          <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600, lineHeight: 1 }}>
+          <span style={{ fontSize: size >= 96 ? 'var(--text-xl)' : 'var(--text-sm)', fontWeight: 700, lineHeight: 1.1 }}>
             {value}
           </span>
-          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>
-            /{max}
-          </span>
+          {!hideMax && (
+            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>
+              /{max}
+            </span>
+          )}
         </div>
       </div>
       {label && (

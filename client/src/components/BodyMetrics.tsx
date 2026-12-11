@@ -1,176 +1,209 @@
 import React, { useEffect, useState } from 'react'
-import { Scale, Percent, AlertCircle } from 'lucide-react'
 import { Card } from './Card'
-import { getLatestMetrics, logMetric } from '../api/metrics'
+import { ServerNotice } from './CardGrid'
+import type { CardItem } from './CardGrid'
+import { getLatestMetrics, getMetricsHistory, logMetric } from '../api/metrics'
+import { btnGold, cardTitle } from '../styles/buttons'
+import { format, parseISO } from 'date-fns'
 import type { BodyMetric } from '../types'
-import { format, differenceInDays, parseISO } from 'date-fns'
+import {
+  LineChart, Line, XAxis, YAxis, Tooltip,
+  ResponsiveContainer, CartesianGrid,
+} from 'recharts'
 
-export function BodyMetrics() {
-  const [latest, setLatest] = useState<BodyMetric | null>(null)
+export function useBodyMetrics() {
+  const [latest, setLatest]     = useState<BodyMetric | null>(null)
   const [latestBF, setLatestBF] = useState<BodyMetric | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(false)
-  const [weightInput, setWeightInput] = useState('')
-  const [bfInput, setBfInput] = useState('')
-  const [saving, setSaving] = useState(false)
+  const [history, setHistory]   = useState<BodyMetric[]>([])
+  const [loading, setLoading]   = useState(true)
+  const [error, setError]       = useState(false)
 
   const refresh = () =>
-    getLatestMetrics()
-      .then((r) => {
-        setLatest(r.latest)
-        setLatestBF(r.latest_body_fat)
+    Promise.all([getLatestMetrics(), getMetricsHistory()])
+      .then(([lat, hist]) => {
+        setLatest(lat.latest)
+        setLatestBF(lat.latest_body_fat)
+        setHistory(hist.metrics)
       })
       .catch(() => setError(true))
       .finally(() => setLoading(false))
 
   useEffect(() => { refresh() }, [])
 
-  async function handleSave() {
-    const weight = weightInput ? parseFloat(weightInput) : undefined
-    const bf = bfInput ? parseFloat(bfInput) : undefined
-    if (!weight && !bf) return
+  return { latest, latestBF, history, loading, error, refresh }
+}
 
+export type BodyMetricsState = ReturnType<typeof useBodyMetrics>
+
+export function bodyItems(m: BodyMetricsState): CardItem[] {
+  if (m.error) return [{ id: 'body:error', size: 'full', node: <ServerNotice /> }]
+
+  const weightPoints = m.history
+    .filter((r) => r.weight_kg != null)
+    .map((r) => ({ date: format(parseISO(r.date), 'd MMM'), value: r.weight_kg as number }))
+  const bfPoints = m.history
+    .filter((r) => r.body_fat_pct != null)
+    .map((r) => ({ date: format(parseISO(r.date), 'd MMM'), value: r.body_fat_pct as number }))
+
+  const items: CardItem[] = [
+    {
+      id: 'body:weight',
+      node: (
+        <MetricCard
+          label="Weight"
+          unit="kg"
+          latestValue={m.latest?.weight_kg ?? null}
+          latestDate={m.latest?.date ?? null}
+          placeholder="kg, e.g. 80.5"
+          onSave={(val) => logMetric({ weight_kg: val }).then(m.refresh)}
+        />
+      ),
+    },
+    {
+      id: 'body:fat',
+      node: (
+        <MetricCard
+          label="Body fat"
+          unit="%"
+          latestValue={m.latestBF?.body_fat_pct ?? null}
+          latestDate={m.latestBF?.date ?? null}
+          placeholder="e.g. 18.5"
+          onSave={(val) => logMetric({ body_fat_pct: val }).then(m.refresh)}
+        />
+      ),
+    },
+  ]
+
+  if (weightPoints.length > 1) {
+    items.push({
+      id: 'body:weight_chart',
+      size: 'full',
+      node: (
+        <Card>
+          <div style={{ padding: '10px 0 12px', ...cardTitle }}>Weight history</div>
+          <MetricChart points={weightPoints} unit="kg" color="var(--color-accent)" />
+        </Card>
+      ),
+    })
+  }
+  if (bfPoints.length > 1) {
+    items.push({
+      id: 'body:fat_chart',
+      size: 'full',
+      node: (
+        <Card>
+          <div style={{ padding: '10px 0 12px', ...cardTitle }}>Body fat history</div>
+          <MetricChart points={bfPoints} unit="%" color="#f59e0b" />
+        </Card>
+      ),
+    })
+  }
+  return items
+}
+
+// ── Metric card ───────────────────────────────────────────────────────────────
+
+function MetricCard({ label, unit, latestValue, latestDate, placeholder, onSave }: {
+  label: string
+  unit: string
+  latestValue: number | null
+  latestDate: string | null
+  placeholder: string
+  onSave: (val: number) => Promise<void>
+}) {
+  const [input, setInput] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  async function handleSave() {
+    const val = parseFloat(input)
+    if (isNaN(val) || val <= 0) return
     setSaving(true)
-    await logMetric({ weight_kg: weight, body_fat_pct: bf })
-    setWeightInput('')
-    setBfInput('')
-    await refresh()
+    await onSave(val)
+    setInput('')
     setSaving(false)
   }
 
-  const daysSinceBF = latestBF?.date
-    ? differenceInDays(new Date(), parseISO(latestBF.date))
-    : null
-
-  const bfDue = daysSinceBF === null || daysSinceBF >= 28
-
   return (
-    <Card>
-      <div style={{ marginBottom: 'var(--space-3)' }}>
-        <h3 style={{ fontSize: 'var(--text-base)', fontWeight: 700, margin: 0 }}>
-          Body metrics
-        </h3>
+    <Card style={{ display: 'flex', flexDirection: 'column' }}>
+      <div style={{ padding: '10px 0 4px', ...cardTitle }}>{label}</div>
+
+      <div style={{ flex: 1, padding: '8px 0' }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 4, fontVariantNumeric: 'tabular-nums' }}>
+          <span style={{ fontSize: 'var(--text-2xl)', fontWeight: 700, lineHeight: 1 }}>
+            {latestValue != null ? `${latestValue}` : '—'}
+          </span>
+          {latestValue != null && (
+            <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>{unit}</span>
+          )}
+        </div>
+        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginTop: 4 }}>
+          {latestDate ? format(parseISO(latestDate), 'd MMM yyyy') : 'Not logged yet'}
+        </div>
       </div>
 
-      {loading ? (
-        <div style={{ height: 60, backgroundColor: 'var(--color-bg)', borderRadius: 'var(--radius-md)', animation: 'pulse 1.5s ease-in-out infinite' }} />
-      ) : error ? (
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>Server not reachable — start the server and refresh.</p>
-      ) : (
-        <>
-          {/* Stats */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-4)', marginBottom: 'var(--space-4)' }}>
-            <MetricStat
-              icon={<Scale size={16} />}
-              label="Weight"
-              value={latest?.weight_kg ? `${latest.weight_kg} kg` : '—'}
-              sub={latest?.date ? `${format(parseISO(latest.date), 'd MMM')}` : 'Not logged'}
-            />
-            <MetricStat
-              icon={<Percent size={16} />}
-              label="Body Fat"
-              value={latestBF?.body_fat_pct ? `${latestBF.body_fat_pct}%` : '—'}
-              sub={latestBF?.date ? `${format(parseISO(latestBF.date), 'd MMM')} · ${daysSinceBF}d ago` : 'Not logged'}
-              alert={bfDue}
-            />
-          </div>
-
-          {/* Body fat due reminder */}
-          {bfDue && (
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 'var(--space-2)',
-              padding: 'var(--space-2) var(--space-3)',
-              backgroundColor: 'var(--color-warning-light)',
-              borderRadius: 'var(--radius-sm)',
-              marginBottom: 'var(--space-4)',
-              fontSize: 'var(--text-xs)',
-              color: 'var(--color-warning)',
-              fontWeight: 500,
-            }}>
-              <AlertCircle size={14} />
-              Body fat measurement due (every 4 weeks)
-            </div>
-          )}
-
-          {/* Log form */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
-            <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
-              <input
-                type="number"
-                value={weightInput}
-                onChange={(e) => setWeightInput(e.target.value)}
-                placeholder="Weight (kg)"
-                disabled={saving}
-                style={inputStyle}
-                onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }}
-                onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }}
-              />
-              <input
-                type="number"
-                value={bfInput}
-                onChange={(e) => setBfInput(e.target.value)}
-                placeholder="Body fat (%)"
-                disabled={saving}
-                style={inputStyle}
-                onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }}
-                onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }}
-              />
-            </div>
-            <button
-              onClick={handleSave}
-              disabled={saving || (!weightInput && !bfInput)}
-              style={{
-                padding: '8px',
-                borderRadius: 'var(--radius-md)',
-                backgroundColor: 'var(--color-accent)',
-                color: '#171717',
-                fontSize: 'var(--text-sm)',
-                fontWeight: 500,
-                cursor: saving || (!weightInput && !bfInput) ? 'not-allowed' : 'pointer',
-                opacity: !weightInput && !bfInput ? 0.5 : 1,
-                border: 'none',
-                transition: 'opacity var(--transition-fast)',
-              }}
-            >
-              {saving ? 'Saving...' : 'Log metrics'}
-            </button>
-          </div>
-        </>
-      )}
+      <input
+        type="number"
+        value={input}
+        onChange={(e) => setInput(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && handleSave()}
+        placeholder={placeholder}
+        disabled={saving}
+        style={inputStyle}
+        onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }}
+        onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }}
+      />
+      <button
+        onClick={handleSave}
+        disabled={saving || !input}
+        style={{ ...btnGold, marginTop: 8, opacity: input && !saving ? 1 : 0.5, cursor: input && !saving ? 'pointer' : 'not-allowed' }}
+      >
+        {saving ? 'Saving…' : 'Save'}
+      </button>
     </Card>
   )
 }
 
-function MetricStat({
-  icon, label, value, sub, alert = false,
-}: {
-  icon: React.ReactNode
-  label: string
-  value: string
-  sub: string
-  alert?: boolean
+// ── Chart ─────────────────────────────────────────────────────────────────────
+
+function MetricChart({ points, unit, color }: {
+  points: Array<{ date: string; value: number }>
+  unit: string
+  color: string
 }) {
   return (
-    <div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1)', marginBottom: 'var(--space-1)' }}>
-        <span style={{ color: alert ? 'var(--color-warning)' : 'var(--color-text-muted)' }}>{icon}</span>
-        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', fontWeight: 500 }}>{label}</span>
-      </div>
-      <div style={{ fontSize: 'var(--text-xl)', fontWeight: 700, lineHeight: 1.1 }}>{value}</div>
-      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginTop: 2 }}>{sub}</div>
-    </div>
+    <ResponsiveContainer width="100%" height={160}>
+      <LineChart data={points} margin={{ top: 4, right: 8, left: -20, bottom: 0 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
+        <XAxis dataKey="date" tick={{ fontSize: 10, fill: 'var(--color-text-muted)' }} interval="preserveStartEnd" />
+        <YAxis tick={{ fontSize: 10, fill: 'var(--color-text-muted)' }} domain={['auto', 'auto']} />
+        <Tooltip
+          contentStyle={{ backgroundColor: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 10, fontSize: 13 }}
+          formatter={(v: number) => [`${v} ${unit}`]}
+        />
+        <Line
+          type="monotone"
+          dataKey="value"
+          stroke={color}
+          strokeWidth={2.5}
+          dot={points.length <= 30 ? { r: 3, fill: color, strokeWidth: 0 } : false}
+          activeDot={{ r: 5 }}
+          connectNulls
+        />
+      </LineChart>
+    </ResponsiveContainer>
   )
 }
 
 const inputStyle: React.CSSProperties = {
-  flex: 1,
+  width: '100%',
+  boxSizing: 'border-box',
   padding: '8px 10px',
   border: '1.5px solid var(--color-border)',
   borderRadius: 'var(--radius-md)',
   fontSize: 'var(--text-sm)',
   backgroundColor: 'var(--color-bg)',
+  color: 'var(--color-text-primary)',
   outline: 'none',
   transition: 'border-color var(--transition-fast)',
+  fontFamily: 'var(--font-sans)',
 }

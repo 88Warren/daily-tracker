@@ -1,47 +1,49 @@
-import { format } from 'date-fns'
 import { Link, useLocation } from 'react-router-dom'
-import { LayoutDashboard, Settings, TrendingUp } from 'lucide-react'
+import { LayoutDashboard, Settings, TrendingUp, Dumbbell, UtensilsCrossed } from 'lucide-react'
+import { SettingsButton } from './SettingsButton'
 
-function getGreeting(): string {
-  const hour = new Date().getHours()
-  if (hour < 12) return 'Good morning'
-  if (hour < 17) return 'Good afternoon'
-  return 'Good evening'
+const pageTitles: Record<string, string> = {
+  '/workout':  'Workout',
+  '/history':  'History',
+  '/food':     'Food',
+  '/settings': 'Settings',
 }
 
 export function Header() {
-  const today = new Date()
   const location = useLocation()
+  const isDashboard = location.pathname === '/'
+  const pageTitle = pageTitles[location.pathname]
 
   const navItems = [
-    { to: '/',         label: 'Dashboard', Icon: LayoutDashboard },
-    { to: '/history',  label: 'History',   Icon: TrendingUp       },
-    { to: '/settings', label: 'Settings',  Icon: Settings         },
+    { to: '/',         label: 'Today',   Icon: LayoutDashboard },
+    { to: '/food',     label: 'Food',    Icon: UtensilsCrossed },
+    { to: '/workout',  label: 'Workout', Icon: Dumbbell        },
+    { to: '/history',  label: 'History', Icon: TrendingUp      },
+    { to: '/settings', label: 'Settings',Icon: Settings        },
   ]
 
   return (
     <>
-      {/* ── Top bar: title + date ── */}
-      <header
-        style={{
-          backgroundColor: 'var(--color-surface)',
-          borderBottom: '1px solid var(--color-border)',
-          position: 'sticky',
-          top: 0,
-          zIndex: 100,
-        }}
-      >
-        <div
+      {/* ── Page title bar (shown on all pages except Dashboard/week/month/year) ── */}
+      {!isDashboard && pageTitle && (
+        <header
           style={{
-            maxWidth: 520,
-            margin: '0 auto',
-            padding: '12px 16px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
+            backgroundColor: 'var(--color-bg)',
+            position: 'sticky',
+            top: 0,
+            zIndex: 100,
           }}
         >
-          <div>
+          <div
+            style={{
+              maxWidth: 520,
+              margin: '0 auto',
+              padding: '12px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
+          >
             <div
               style={{
                 fontSize: 'var(--text-2xl)',
@@ -51,38 +53,12 @@ export function Header() {
                 color: 'var(--color-text-primary)',
               }}
             >
-              {getGreeting()}
+              {pageTitle}
             </div>
-            <div
-              style={{
-                fontSize: 'var(--text-sm)',
-                color: 'var(--color-text-secondary)',
-                marginTop: 2,
-              }}
-            >
-              {format(today, 'EEEE d MMMM yyyy')}
-            </div>
+            <SettingsButton />
           </div>
-
-          <Link
-            to="/settings"
-            aria-label="Settings"
-            style={{
-              width: 38,
-              height: 38,
-              borderRadius: '50%',
-              border: '1px solid var(--color-border)',
-              backgroundColor: 'var(--color-bg)',
-              display: 'grid',
-              placeItems: 'center',
-              color: 'var(--color-text-secondary)',
-              textDecoration: 'none',
-            }}
-          >
-            <Settings size={18} />
-          </Link>
-        </div>
-      </header>
+        </header>
+      )}
 
       {/* ── Bottom tab bar ── */}
       <nav
@@ -91,7 +67,7 @@ export function Header() {
           left: 0,
           right: 0,
           bottom: 0,
-          backgroundColor: 'var(--color-surface)',
+          backgroundColor: 'var(--color-bg)',
           borderTop: '1px solid var(--color-border)',
           zIndex: 100,
           paddingBottom: 'env(safe-area-inset-bottom, 0px)',

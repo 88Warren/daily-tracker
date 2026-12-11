@@ -5,6 +5,8 @@ interface ProgressBarProps {
   markers?: Array<{ value: number; label: string }>  // e.g. quarterly milestones
   height?: number
   showLabel?: boolean
+  /** Print each marker's number underneath its tick. */
+  showMarkerValues?: boolean
 }
 
 export function ProgressBar({
@@ -14,6 +16,7 @@ export function ProgressBar({
   markers = [],
   height = 8,
   showLabel = false,
+  showMarkerValues = false,
 }: ProgressBarProps) {
   const pct = Math.min((value / max) * 100, 100)
 
@@ -52,6 +55,21 @@ export function ProgressBar({
           }}
         />
 
+        {/* Start marker */}
+        {showMarkerValues && (
+          <div
+            style={{
+              position: 'absolute',
+              top: -2,
+              left: 0,
+              width: 2,
+              height: height + 4,
+              backgroundColor: 'var(--color-text-muted)',
+              borderRadius: 'var(--radius-full)',
+            }}
+          />
+        )}
+
         {/* Quarter markers */}
         {markers.map((m) => {
           const markerPct = Math.min((m.value / max) * 100, 100)
@@ -73,6 +91,43 @@ export function ProgressBar({
           )
         })}
       </div>
+
+      {showMarkerValues && (
+        <div style={{ position: 'relative', height: 18, marginTop: 8 }}>
+          <span
+            style={{
+              position: 'absolute',
+              left: 0,
+              fontSize: 'var(--text-xs)',
+              color: 'var(--color-text-muted)',
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            0
+          </span>
+          {markers.map((m) => {
+            const markerPct = Math.min((m.value / max) * 100, 100)
+            // Keep the first and last numbers inside the card instead of hanging off the edges
+            const shift = markerPct > 90 ? '-100%' : markerPct < 10 ? '0' : '-50%'
+            return (
+              <span
+                key={m.label}
+                style={{
+                  position: 'absolute',
+                  left: `${markerPct}%`,
+                  transform: `translateX(${shift})`,
+                  fontSize: 'var(--text-xs)',
+                  color: 'var(--color-text-muted)',
+                  fontVariantNumeric: 'tabular-nums',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {m.value}
+              </span>
+            )
+          })}
+        </div>
+      )}
 
       {showLabel && (
         <div

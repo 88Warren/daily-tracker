@@ -1,39 +1,84 @@
 import React, { useEffect, useState } from 'react'
-import { ExternalLink, CheckCircle, XCircle } from 'lucide-react'
 import { Card } from '../components/Card'
+import { Modal } from '../components/Modal'
 import { getYearlyGoals, getWeeklyGoals, updateYearlyTarget, updateWeeklyTarget } from '../api/goals'
-import { getCalendarStatus, calendarAuthUrl, disconnectCalendar } from '../api/calendar'
-import type { YearlyGoal, WeeklyGoal } from '../types'
+import { getSettings, updateSettings } from '../api/settings'
+import { getCustomGoals, createCustomGoal, updateCustomGoal } from '../api/customGoals'
+import { useLayout } from '../components/LayoutContext'
+import { cardsFor } from '../cardCatalog'
+import { btnGold, btnGoldOutline, cardTitle } from '../styles/buttons'
+import type {
+  YearlyGoal, WeeklyGoal, AppSettings, CustomGoal, CustomGoalInput,
+  GoalPeriod, GoalInputType, GoalDisplay, GoalDirection,
+} from '../types'
+
+type SaveState = 'idle' | 'saving' | 'saved' | 'error'
+type YearlyEdit = { target: string; q1: string; q2: string; q3: string; q4: string }
+
+type CardKey = GoalPeriod | 'month'
+
+const PERIOD_NOUN: Record<GoalPeriod, string> = { day: 'daily', week: 'weekly', year: 'yearly' }
 
 export function Settings() {
   const year = new Date().getFullYear()
+
+  // ── Built-in goal state ─────────────────────────────────────────────────────
   const [yearlyGoals, setYearlyGoals] = useState<YearlyGoal[]>([])
   const [weeklyGoals, setWeeklyGoals] = useState<WeeklyGoal[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError]     = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState(false)
-
-  // Integration status
-  const [calConnected, setCalConnected] = useState(false)
-  const [calEmail, setCalEmail]         = useState('')
-
-  // Local edits state
-  const [yearlyEdits, setYearlyEdits] = useState<Record<string, { target: string; q1: string; q2: string; q3: string; q4: string }>>({})
+  const [yearlyEdits, setYearlyEdits] = useState<Record<string, YearlyEdit>>({})
   const [weeklyEdits, setWeeklyEdits] = useState<Record<string, string>>({})
+  const [appSettings, setAppSettings] = useState<AppSettings>({
+    kcal_target: 2200,
+    protein_target: 140,
+    water_target: 2500,
+    pressups_target: 50,
+    alcohol_weekly_target: 14,
+    theme: 'light',
+  })
+  const [appEdits, setAppEdits] = useState<Partial<AppSettings>>({})
+
+  // ── Custom goal state ───────────────────────────────────────────────────────
+  const [customGoals, setCustomGoals] = useState<CustomGoal[]>([])
+  const [customEdits, setCustomEdits] = useState<Record<number, CustomGoalInput>>({})
+  const [addPeriod, setAddPeriod] = useState<GoalPeriod | null>(null)
+
+  const layout = useLayout()
+  const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set())
+  useEffect(() => { if (layout.ready) setHiddenIds(new Set(layout.hidden)) }, [layout.ready])
+
+  function toggleHidden(id: string) {
+    setHiddenIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(false)
+  const [status, setStatus] = useState<Record<CardKey, SaveState>>({ day: 'idle', week: 'idle', month: 'idle', year: 'idle' })
+
+  function setCardStatus(period: CardKey, state: SaveState) {
+    setStatus((s) => ({ ...s, [period]: state }))
+    if (state === 'saved') setTimeout(() => setStatus((s) => ({ ...s, [period]: 'idle' })), 2500)
+  }
+
+  // ── Load ────────────────────────────────────────────────────────────────────
+  async function reloadCustom() {
+    const r = await getCustomGoals()
+    setCustomGoals(r.goals)
+  }
 
   useEffect(() => {
-    Promise.all([
-      getYearlyGoals(year),
-      getWeeklyGoals(),
-      getCalendarStatus(),
-    ]).then(([yearly, weekly, cal]) => {
+    Promise.all([getYearlyGoals(year), getWeeklyGoals(), getSettings(), getCustomGoals()])
+      .then(([yearly, weekly, appData, custom]) => {
         setYearlyGoals(yearly.goals)
         setWeeklyGoals(weekly.goals)
-        setCalConnected(cal.connected)
-        setCalEmail(cal.email || '')
+        setAppSettings(appData.settings)
+        setCustomGoals(custom.goals)
 
-        const ye: typeof yearlyEdits = {}
+        const ye: Record<string, YearlyEdit> = {}
         for (const g of yearly.goals) {
           ye[g.goal_key] = {
             target: String(g.target),
@@ -45,21 +90,83 @@ export function Settings() {
         }
         setYearlyEdits(ye)
 
-        const we: typeof weeklyEdits = {}
-        for (const g of weekly.goals) {
-          we[g.goal_key] = String(g.target)
-        }
+        const we: Record<string, string> = {}
+        for (const g of weekly.goals) we[g.goal_key] = String(g.target)
         setWeeklyEdits(we)
+
+        document.documentElement.dataset.theme = appData.settings.theme
       })
       .catch(() => setError(true))
       .finally(() => setLoading(false))
   }, [])
 
-  async function handleSave() {
-    setSaving(true)
+  // ── Custom goal helpers ─────────────────────────────────────────────────────
+  const merged = (g: CustomGoal): CustomGoal => ({ ...g, ...customEdits[g.id] })
+  const goalsFor = (period: GoalPeriod) => customGoals.filter((g) => g.period === period).map(merged)
+  const feeders = customGoals.filter((g) => g.period !== 'year')
+  const rowsFor = (group: 'day' | 'week' | 'month' | 'year') => [
+    ...cardsFor(group).map((c) => ({ id: c.id, label: c.label })),
+    ...(group === 'month' ? [] : goalsFor(group).map((g) => ({ id: `custom:${g.id}`, label: g.label }))),
+  ]
+
+  function editGoal(id: number, patch: CustomGoalInput) {
+    setCustomEdits((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }))
+  }
+
+  async function saveCustom(period: GoalPeriod) {
+    const jobs = customGoals
+      .filter((g) => g.period === period && customEdits[g.id])
+      .map((g) => updateCustomGoal(g.id, customEdits[g.id]))
+    await Promise.all(jobs)
+    setCustomEdits((prev) => {
+      const next = { ...prev }
+      for (const g of customGoals) if (g.period === period) delete next[g.id]
+      return next
+    })
+    await reloadCustom()
+  }
+
+  async function handleCreate(input: CustomGoalInput & { period: GoalPeriod; label: string; target: number }) {
+    await createCustomGoal(input)
+    setAddPeriod(null)
+    await reloadCustom()
+  }
+
+  // ── Save handlers (one per card) ────────────────────────────────────────────
+  async function saveDaily() {
+    setCardStatus('day', 'saving')
     try {
-      await Promise.all([
-        ...yearlyGoals.map((g) => {
+      const result = await updateSettings({ ...appSettings, ...appEdits })
+      setAppSettings(result.settings)
+      setAppEdits({})
+      document.documentElement.dataset.theme = result.settings.theme
+      await saveCustom('day')
+      await layout.setHidden([...hiddenIds])
+      setCardStatus('day', 'saved')
+    } catch {
+      setCardStatus('day', 'error')
+    }
+  }
+
+  async function saveWeekly() {
+    setCardStatus('week', 'saving')
+    try {
+      await Promise.all(
+        weeklyGoals.map((g) => updateWeeklyTarget(g.goal_key, parseFloat(weeklyEdits[g.goal_key]) || g.target, year)),
+      )
+      await saveCustom('week')
+      await layout.setHidden([...hiddenIds])
+      setCardStatus('week', 'saved')
+    } catch {
+      setCardStatus('week', 'error')
+    }
+  }
+
+  async function saveYearly() {
+    setCardStatus('year', 'saving')
+    try {
+      await Promise.all(
+        yearlyGoals.map((g) => {
           const e = yearlyEdits[g.goal_key]
           if (!e) return Promise.resolve()
           return updateYearlyTarget(g.goal_key, {
@@ -72,67 +179,177 @@ export function Settings() {
             unit: g.unit,
           }, year)
         }),
-        ...weeklyGoals.map((g) => {
-          const t = parseFloat(weeklyEdits[g.goal_key]) || g.target
-          return updateWeeklyTarget(g.goal_key, t, year)
-        }),
-      ])
-      setSaved(true)
-      setTimeout(() => setSaved(false), 2500)
-    } finally {
-      setSaving(false)
+      )
+      await saveCustom('year')
+      await layout.setHidden([...hiddenIds])
+      setCardStatus('year', 'saved')
+    } catch {
+      setCardStatus('year', 'error')
     }
   }
 
+  async function saveMonth() {
+    setCardStatus('month', 'saving')
+    try {
+      await layout.setHidden([...hiddenIds])
+      setCardStatus('month', 'saved')
+    } catch {
+      setCardStatus('month', 'error')
+    }
+  }
+
+  // ── Theme / daily fields ────────────────────────────────────────────────────
+  const currentTheme = appEdits.theme ?? appSettings.theme
+
+  function toggleTheme() {
+    const next = currentTheme === 'light' ? 'dark' : 'light'
+    setAppEdits((prev) => ({ ...prev, theme: next }))
+    document.documentElement.dataset.theme = next
+  }
+
+  const dailyFields: Array<{ key: 'kcal_target' | 'protein_target' | 'water_target' | 'pressups_target'; label: string; unit: string }> = [
+    { key: 'kcal_target',     label: 'Calories',   unit: 'kcal' },
+    { key: 'protein_target',  label: 'Protein',    unit: 'g'    },
+    { key: 'water_target',    label: 'Water',      unit: 'ml'   },
+    { key: 'pressups_target', label: 'Press-ups',  unit: 'reps' },
+  ]
+
+  function appField(key: keyof AppSettings) {
+    return String(appEdits[key] ?? appSettings[key] ?? '')
+  }
+
+  function setAppField(key: keyof Omit<AppSettings, 'theme'>, val: string) {
+    setAppEdits((prev) => ({ ...prev, [key]: parseFloat(val) || 0 }))
+  }
+
+  // ── Render ──────────────────────────────────────────────────────────────────
   return (
-    <main style={{ maxWidth: 800, margin: '0 auto', padding: 'var(--space-6) var(--space-5)' }}>
-      <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 700, marginBottom: 'var(--space-2)' }}>
-        Settings
-      </h1>
-      <p style={{ color: 'var(--color-text-muted)', marginBottom: 'var(--space-8)', fontSize: 'var(--text-sm)' }}>
-        Update your targets for {year}. Changes take effect immediately on the dashboard.
+    <main style={layoutStyle}>
+      <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', margin: 0 }}>
+        Set your targets and add your own goals for each period.
       </p>
 
       {loading ? (
-        <div style={{ height: 200, backgroundColor: 'var(--color-surface)', borderRadius: 'var(--radius-lg)', animation: 'pulse 1.5s ease-in-out infinite' }} />
+        <div style={{ height: 200, backgroundColor: 'var(--color-surface)', borderRadius: 'var(--radius-xl)', animation: 'pulse 1.5s ease-in-out infinite' }} />
       ) : error ? (
-        <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)' }}>Server not reachable — start the server and refresh.</p>
+        <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)' }}>
+          Server not reachable — start the server and refresh.
+        </p>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
-          {/* Yearly targets */}
+        <>
+          {/* ── Daily ── */}
           <Card>
-            <h2 style={{ fontSize: 'var(--text-base)', fontWeight: 600, marginBottom: 'var(--space-5)' }}>
-              Yearly Targets
-            </h2>
+            <h2 style={titleStyle}>Daily goals</h2>
+            <div style={fieldGrid}>
+              {dailyFields.map(({ key, label, unit }) => (
+                <label key={key} style={fieldStyle}>
+                  <span style={labelStyle}>{label} <span style={mutedXs}>({unit})</span></span>
+                  <input
+                    type="number"
+                    value={appField(key)}
+                    onChange={(e) => setAppField(key, e.target.value)}
+                    style={inputStyle}
+                    onFocus={focusIn}
+                    onBlur={focusOut}
+                  />
+                </label>
+              ))}
+            </div>
+
+            <div style={{ marginTop: 'var(--space-5)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div>
+                <span style={labelStyle}>Theme</span>
+                <span style={{ display: 'block', ...mutedXs }}>{currentTheme === 'light' ? 'Light mode' : 'Dark mode'}</span>
+              </div>
+              <button
+                onClick={toggleTheme}
+                style={{
+                  width: 52, height: 28, borderRadius: 'var(--radius-full)', border: 'none', position: 'relative', flexShrink: 0,
+                  backgroundColor: currentTheme === 'dark' ? 'var(--color-accent)' : 'var(--color-border)',
+                  cursor: 'pointer', transition: 'background-color var(--transition-fast)',
+                }}
+                aria-label={`Switch to ${currentTheme === 'light' ? 'dark' : 'light'} mode`}
+              >
+                <span style={{
+                  position: 'absolute', top: 3, left: currentTheme === 'dark' ? 27 : 3, width: 22, height: 22,
+                  borderRadius: '50%', backgroundColor: '#fff', transition: 'left var(--transition-fast)',
+                  boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
+                }} />
+              </button>
+            </div>
+
+            <VisibilityList rows={rowsFor('day')} hidden={hiddenIds} onToggle={toggleHidden} />
+            <CustomGoalList
+              period="day"
+              goals={goalsFor('day')}
+              feeders={feeders}
+              onChange={editGoal}
+            />
+            <CardActions noun="daily goals" status={status.day} onAdd={() => setAddPeriod('day')} onSave={saveDaily} />
+          </Card>
+
+          {/* ── Weekly ── */}
+          <Card>
+            <h2 style={titleStyle}>Weekly goals</h2>
+            <div style={fieldGrid}>
+              {weeklyGoals.map((goal) => (
+                <label key={goal.goal_key} style={fieldStyle}>
+                  <span style={labelStyle}>{goal.label} <span style={mutedXs}>({goal.unit})</span></span>
+                  <input
+                    type="number"
+                    value={weeklyEdits[goal.goal_key] ?? ''}
+                    onChange={(e) => setWeeklyEdits((prev) => ({ ...prev, [goal.goal_key]: e.target.value }))}
+                    style={inputStyle}
+                    onFocus={focusIn}
+                    onBlur={focusOut}
+                  />
+                </label>
+              ))}
+            </div>
+            <VisibilityList rows={rowsFor('week')} hidden={hiddenIds} onToggle={toggleHidden} />
+            <CustomGoalList
+              period="week"
+              goals={goalsFor('week')}
+              feeders={feeders}
+              onChange={editGoal}
+            />
+            <CardActions noun="weekly goals" status={status.week} onAdd={() => setAddPeriod('week')} onSave={saveWeekly} />
+          </Card>
+
+          {/* ── Monthly cards ── */}
+          <Card>
+            <h2 style={titleStyle}>Monthly cards</h2>
+            <VisibilityList rows={rowsFor('month')} hidden={hiddenIds} onToggle={toggleHidden} />
+            <CardActions noun="monthly cards" status={status.month} onSave={saveMonth} />
+          </Card>
+
+          {/* ── Yearly ── */}
+          <Card>
+            <h2 style={titleStyle}>{year} goals</h2>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
               {yearlyGoals.map((goal) => {
-                const e = yearlyEdits[goal.goal_key] || { target: '', q1: '', q2: '', q3: '', q4: '' }
+                const e = yearlyEdits[goal.goal_key] ?? { target: '', q1: '', q2: '', q3: '', q4: '' }
                 return (
                   <div key={goal.goal_key}>
-                    <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, marginBottom: 'var(--space-2)' }}>
+                    <div style={{ ...labelStyle, fontWeight: 600, marginBottom: 'var(--space-2)' }}>
                       {goal.label}
-                      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginLeft: 'var(--space-2)' }}>
+                      <span style={{ ...mutedXs, marginLeft: 'var(--space-2)' }}>
                         ({goal.direction === 'below' ? 'stay under' : 'reach'} {goal.unit})
                       </span>
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 'var(--space-2)' }}>
                       {(['target', 'q1', 'q2', 'q3', 'q4'] as const).map((field) => (
-                        <label key={field} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>
-                            {field === 'target' ? 'Full year' : field.toUpperCase()}
-                          </span>
+                        <label key={field} style={fieldStyle}>
+                          <span style={{ ...mutedXs, textTransform: 'uppercase' }}>{field === 'target' ? 'Year' : field.toUpperCase()}</span>
                           <input
                             type="number"
                             value={e[field]}
                             onChange={(ev) =>
-                              setYearlyEdits((prev) => ({
-                                ...prev,
-                                [goal.goal_key]: { ...e, [field]: ev.target.value },
-                              }))
+                              setYearlyEdits((prev) => ({ ...prev, [goal.goal_key]: { ...e, [field]: ev.target.value } }))
                             }
                             style={inputStyle}
-                            onFocus={(ev) => { ev.currentTarget.style.borderColor = 'var(--color-accent)' }}
-                            onBlur={(ev) => { ev.currentTarget.style.borderColor = 'var(--color-border)' }}
+                            onFocus={focusIn}
+                            onBlur={focusOut}
                           />
                         </label>
                       ))}
@@ -141,89 +358,400 @@ export function Settings() {
                 )
               })}
             </div>
+            <VisibilityList rows={rowsFor('year')} hidden={hiddenIds} onToggle={toggleHidden} />
+            <CustomGoalList
+              period="year"
+              goals={goalsFor('year')}
+              feeders={feeders}
+              onChange={editGoal}
+            />
+            <CardActions noun="yearly goals" status={status.year} onAdd={() => setAddPeriod('year')} onSave={saveYearly} />
           </Card>
-
-          {/* Weekly targets */}
-          <Card>
-            <h2 style={{ fontSize: 'var(--text-base)', fontWeight: 600, marginBottom: 'var(--space-5)' }}>
-              Weekly Targets
-            </h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 'var(--space-4)' }}>
-              {weeklyGoals.map((goal) => (
-                <label key={goal.goal_key} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <span style={{ fontSize: 'var(--text-sm)', fontWeight: 500 }}>
-                    {goal.label}
-                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginLeft: 4 }}>
-                      ({goal.unit})
-                    </span>
-                  </span>
-                  <input
-                    type="number"
-                    value={weeklyEdits[goal.goal_key] || ''}
-                    onChange={(e) =>
-                      setWeeklyEdits((prev) => ({ ...prev, [goal.goal_key]: e.target.value }))
-                    }
-                    style={inputStyle}
-                    onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }}
-                    onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }}
-                  />
-                </label>
-              ))}
-            </div>
-          </Card>
-
-          {/* Integrations */}
-          <Card>
-            <h2 style={{ fontSize: 'var(--text-base)', fontWeight: 600, marginBottom: 'var(--space-5)' }}>
-              Integrations
-            </h2>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
-              <IntegrationRow
-                name="Google Calendar"
-                description="Shows today's and tomorrow's events on your dashboard"
-                connected={calConnected}
-                detail={calEmail}
-                authUrl={calendarAuthUrl()}
-                onDisconnect={async () => {
-                  await disconnectCalendar()
-                  setCalConnected(false)
-                  setCalEmail('')
-                }}
-                accentColor="#4285F4"
-              />
-            </div>
-          </Card>
-
-          {/* Save button */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-4)' }}>
-            <button
-              onClick={handleSave}
-              disabled={saving}
-              style={{
-                padding: '12px 28px',
-                borderRadius: 'var(--radius-md)',
-                backgroundColor: 'var(--color-accent)',
-                color: '#171717',
-                fontSize: 'var(--text-sm)',
-                fontWeight: 600,
-                cursor: saving ? 'not-allowed' : 'pointer',
-                border: 'none',
-                transition: 'opacity var(--transition-fast)',
-              }}
-            >
-              {saving ? 'Saving...' : 'Save targets'}
-            </button>
-            {saved && (
-              <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-success)', fontWeight: 500 }}>
-                ✓ Saved!
-              </span>
-            )}
-          </div>
-        </div>
+        </>
       )}
+
+      <Modal open={addPeriod !== null} onClose={() => setAddPeriod(null)} title={addPeriod ? `Add ${PERIOD_NOUN[addPeriod]} goal` : ''}>
+        {addPeriod && (
+          <NewGoalForm period={addPeriod} feeders={feeders} onCreate={handleCreate} onCancel={() => setAddPeriod(null)} />
+        )}
+      </Modal>
     </main>
   )
 }
+
+// ── Card footer: Add goal + Save ──────────────────────────────────────────────
+
+function CardActions({ noun, status, onAdd, onSave }: {
+  noun: string
+  status: SaveState
+  onAdd?: () => void
+  onSave: () => void
+}) {
+  return (
+    <div style={{ marginTop: 'var(--space-5)' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: onAdd ? '1fr 1fr' : '1fr', gap: 10 }}>
+        {onAdd && <button onClick={onAdd} style={btnGoldOutline}>Add goal</button>}
+        <button
+          onClick={onSave}
+          disabled={status === 'saving'}
+          style={{ ...btnGold, opacity: status === 'saving' ? 0.7 : 1, cursor: status === 'saving' ? 'not-allowed' : 'pointer' }}
+        >
+          {status === 'saving' ? 'Saving…' : 'Save'}
+        </button>
+      </div>
+      {status === 'saved' && <p style={{ ...savedStyle, color: 'var(--color-success)' }}>Saved</p>}
+      {status === 'error' && (
+        <p style={{ ...savedStyle, color: 'var(--color-warning)' }}>
+          Couldn't save your {noun}. Check the server is running and try again.
+        </p>
+      )}
+    </div>
+  )
+}
+
+// ── Show / hide goals on the dashboards ───────────────────────────────────────
+
+function VisibilityList({ rows, hidden, onToggle }: {
+  rows: Array<{ id: string; label: string }>
+  hidden: Set<string>
+  onToggle: (id: string) => void
+}) {
+  if (rows.length === 0) return null
+  return (
+    <div style={{ marginTop: 'var(--space-5)' }}>
+      <div style={{ ...labelStyle, fontWeight: 700 }}>Show on dashboard</div>
+      <div style={{ ...mutedXs, margin: '2px 0 var(--space-3)' }}>
+        Hiding a goal only removes its card. Everything you've logged is kept.
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px var(--space-3)' }}>
+        {rows.map((r) => (
+          <label key={r.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--text-sm)', cursor: 'pointer' }}>
+            <input type="checkbox" checked={!hidden.has(r.id)} onChange={() => onToggle(r.id)} />
+            {r.label}
+          </label>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// ── Custom goal list + editor ─────────────────────────────────────────────────
+
+function CustomGoalList({ period, goals, feeders, onChange }: {
+  period: GoalPeriod
+  goals: CustomGoal[]
+  feeders: CustomGoal[]
+  onChange: (id: number, patch: CustomGoalInput) => void
+}) {
+  if (goals.length === 0) return null
+  return (
+    <div style={{ marginTop: 'var(--space-5)', display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+      <div style={{ ...labelStyle, fontWeight: 700 }}>Your {PERIOD_NOUN[period]} goals</div>
+      {goals.map((g) => (
+        <GoalEditor key={g.id} goal={g} feeders={feeders} onChange={(patch) => onChange(g.id, patch)} />
+      ))}
+    </div>
+  )
+}
+
+function GoalEditor({ goal, feeders, onChange }: {
+  goal: CustomGoal
+  feeders: CustomGoal[]
+  onChange: (patch: CustomGoalInput) => void
+}) {
+  const isYear = goal.period === 'year'
+  const fed = isYear && goal.fed_by_id !== null
+
+  return (
+    <div style={editorBox}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <input
+          type="text"
+          value={goal.label}
+          onChange={(e) => onChange({ label: e.target.value })}
+          style={{ ...inputStyle, fontWeight: 600 }}
+          aria-label="Goal name"
+          onFocus={focusIn}
+          onBlur={focusOut}
+        />
+      </div>
+
+      <div style={fieldGrid}>
+        <Field label="Target"><NumInput value={goal.target} onChange={(n) => n !== null && n > 0 && onChange({ target: n })} /></Field>
+        <Field label="Unit">
+          <input type="text" value={goal.unit} maxLength={20} onChange={(e) => onChange({ unit: e.target.value })} style={inputStyle} onFocus={focusIn} onBlur={focusOut} />
+        </Field>
+      </div>
+
+      {!fed && (
+        <Field label="Logged as">
+          <Chips<GoalInputType>
+            value={goal.input_type}
+            onChange={(v) => onChange({ input_type: v })}
+            options={[
+              { value: 'counter', label: 'Counter' },
+              { value: 'toggle',  label: 'Yes / no' },
+              { value: 'value',   label: 'Type a value' },
+            ]}
+          />
+        </Field>
+      )}
+
+      {!fed && goal.input_type === 'counter' && (
+        <Field label="Amount per tap">
+          <NumInput value={goal.step} onChange={(n) => n !== null && n > 0 && onChange({ step: n })} />
+        </Field>
+      )}
+
+      <Field label="Goal type">
+        <Chips<GoalDirection>
+          value={goal.direction}
+          onChange={(v) => onChange({ direction: v })}
+          options={[
+            { value: 'above', label: 'Reach at least' },
+            { value: 'below', label: 'Stay under' },
+          ]}
+        />
+      </Field>
+
+      <Field label="Shown as">
+        <Chips<GoalDisplay>
+          value={goal.display}
+          onChange={(v) => onChange({ display: v })}
+          options={[
+            { value: 'ring',   label: 'Ring' },
+            { value: 'bar',    label: 'Bar' },
+            { value: 'number', label: 'Number' },
+          ]}
+        />
+      </Field>
+
+      {goal.period === 'day' && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--text-sm)', cursor: 'pointer' }}>
+          <input type="checkbox" checked={goal.rollup} onChange={(e) => onChange({ rollup: e.target.checked })} />
+          Show the weekly total on the Week page
+        </label>
+      )}
+
+      {isYear && (
+        <>
+          <Field label="Fed by">
+            <select
+              value={goal.fed_by_id ?? ''}
+              onChange={(e) => onChange({ fed_by_id: e.target.value === '' ? null : Number(e.target.value) })}
+              style={inputStyle}
+            >
+              <option value="">Manual (log it on the Month page)</option>
+              {feeders.map((f) => (
+                <option key={f.id} value={f.id}>{f.label} ({PERIOD_NOUN[f.period]})</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Quarter targets (optional)">
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+              {(['q1', 'q2', 'q3', 'q4'] as const).map((q) => (
+                <NumInput key={q} value={goal[q]} allowEmpty placeholder={q.toUpperCase()} onChange={(n) => onChange({ [q]: n })} />
+              ))}
+            </div>
+          </Field>
+        </>
+      )}
+    </div>
+  )
+}
+
+// ── Add goal form (in modal) ──────────────────────────────────────────────────
+
+function NewGoalForm({ period, feeders, onCreate, onCancel }: {
+  period: GoalPeriod
+  feeders: CustomGoal[]
+  onCreate: (input: CustomGoalInput & { period: GoalPeriod; label: string; target: number }) => Promise<void>
+  onCancel: () => void
+}) {
+  const [label, setLabel] = useState('')
+  const [unit, setUnit] = useState('')
+  const [target, setTarget] = useState('1')
+  const [inputType, setInputType] = useState<GoalInputType>('counter')
+  const [step, setStep] = useState('1')
+  const [fedBy, setFedBy] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
+
+  const targetNum = parseFloat(target)
+  const stepNum = parseFloat(step)
+  const canSave = label.trim() !== '' && targetNum > 0 && (inputType !== 'counter' || stepNum > 0)
+  const fedGoal = period === 'year' && fedBy !== ''
+
+  async function submit() {
+    if (!canSave || saving) return
+    setSaving(true)
+    setFailed(false)
+    try {
+      await onCreate({
+        period,
+        label: label.trim(),
+        unit: unit.trim(),
+        target: targetNum,
+        ...(fedGoal ? { fed_by_id: Number(fedBy) } : { input_type: inputType, step: inputType === 'counter' ? stepNum : 1 }),
+      })
+    } catch {
+      setFailed(true)
+      setSaving(false)
+    }
+  }
+
+  return (
+    <>
+      <input
+        type="text" value={label} autoFocus placeholder="Goal name, e.g. Stretching"
+        onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()}
+        style={inputStyle} onFocus={focusIn} onBlur={focusOut}
+      />
+      <div style={fieldGrid}>
+        <Field label={`Target per ${period === 'day' ? 'day' : period === 'week' ? 'week' : 'year'}`}>
+          <input type="number" value={target} min={0} onChange={(e) => setTarget(e.target.value)} style={inputStyle} onFocus={focusIn} onBlur={focusOut} />
+        </Field>
+        <Field label="Unit (optional)">
+          <input type="text" value={unit} maxLength={20} placeholder="min, pages…" onChange={(e) => setUnit(e.target.value)} style={inputStyle} onFocus={focusIn} onBlur={focusOut} />
+        </Field>
+      </div>
+
+      {period === 'year' && (
+        <Field label="Fed by">
+          <select value={fedBy} onChange={(e) => setFedBy(e.target.value)} style={inputStyle}>
+            <option value="">Manual (log it on the Month page)</option>
+            {feeders.map((f) => (
+              <option key={f.id} value={f.id}>{f.label} ({PERIOD_NOUN[f.period]})</option>
+            ))}
+          </select>
+        </Field>
+      )}
+
+      {!fedGoal && (
+        <Field label="Logged as">
+          <Chips<GoalInputType>
+            value={inputType}
+            onChange={setInputType}
+            options={[
+              { value: 'counter', label: 'Counter' },
+              { value: 'toggle',  label: 'Yes / no' },
+              { value: 'value',   label: 'Type a value' },
+            ]}
+          />
+        </Field>
+      )}
+
+      {!fedGoal && inputType === 'counter' && (
+        <Field label="Amount per tap">
+          <input type="number" value={step} min={0} onChange={(e) => setStep(e.target.value)} style={inputStyle} onFocus={focusIn} onBlur={focusOut} />
+        </Field>
+      )}
+
+      {failed && <p style={{ ...savedStyle, color: 'var(--color-warning)', margin: 0 }}>Couldn't add the goal. Try again.</p>}
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+        <button onClick={onCancel} disabled={saving} style={btnGoldOutline}>Cancel</button>
+        <button
+          onClick={submit}
+          disabled={!canSave || saving}
+          style={{ ...btnGold, opacity: canSave && !saving ? 1 : 0.5, cursor: canSave && !saving ? 'pointer' : 'not-allowed' }}
+        >
+          {saving ? 'Adding…' : 'Add goal'}
+        </button>
+      </div>
+    </>
+  )
+}
+
+// ── Small form pieces ─────────────────────────────────────────────────────────
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label style={fieldStyle}>
+      <span style={{ ...mutedXs, fontWeight: 500 }}>{label}</span>
+      {children}
+    </label>
+  )
+}
+
+function Chips<T extends string>({ value, options, onChange }: {
+  value: T
+  options: Array<{ value: T; label: string }>
+  onChange: (v: T) => void
+}) {
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+      {options.map((o) => (
+        <button key={o.value} type="button" onClick={() => onChange(o.value)} style={o.value === value ? chipOn : chipOff}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** Number input that lets you clear and retype without snapping back. */
+function NumInput({ value, onChange, allowEmpty = false, placeholder }: {
+  value: number | null
+  onChange: (n: number | null) => void
+  allowEmpty?: boolean
+  placeholder?: string
+}) {
+  const [text, setText] = useState(value === null ? '' : String(value))
+
+  useEffect(() => {
+    const parsed = parseFloat(text)
+    const current = isNaN(parsed) ? null : parsed
+    if (current !== value) setText(value === null ? '' : String(value))
+  }, [value])
+
+  return (
+    <input
+      type="number"
+      value={text}
+      placeholder={placeholder}
+      onChange={(e) => {
+        setText(e.target.value)
+        const n = parseFloat(e.target.value)
+        if (!isNaN(n)) onChange(n)
+        else if (allowEmpty && e.target.value === '') onChange(null)
+      }}
+      style={inputStyle}
+      onFocus={focusIn}
+      onBlur={focusOut}
+    />
+  )
+}
+
+// ── Styles ────────────────────────────────────────────────────────────────────
+
+const focusIn = (e: React.FocusEvent<HTMLInputElement>) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }
+const focusOut = (e: React.FocusEvent<HTMLInputElement>) => { e.currentTarget.style.borderColor = 'var(--color-border)' }
+
+const layoutStyle: React.CSSProperties = {
+  maxWidth: 520,
+  margin: '0 auto',
+  padding: '16px 16px 24px',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-4)',
+}
+
+const titleStyle: React.CSSProperties = { ...cardTitle, margin: '10px 0 var(--space-4)' }
+
+const fieldGrid: React.CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: '1fr 1fr',
+  gap: 'var(--space-3)',
+}
+
+const fieldStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 4 }
+
+const labelStyle: React.CSSProperties = { fontSize: 'var(--text-sm)', fontWeight: 500 }
+
+const mutedXs: React.CSSProperties = { fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }
+
+const savedStyle: React.CSSProperties = { fontSize: 'var(--text-sm)', fontWeight: 500, margin: '8px 0 0' }
 
 const inputStyle: React.CSSProperties = {
   padding: '8px 10px',
@@ -231,107 +759,39 @@ const inputStyle: React.CSSProperties = {
   borderRadius: 'var(--radius-md)',
   fontSize: 'var(--text-sm)',
   backgroundColor: 'var(--color-bg)',
+  color: 'var(--color-text-primary)',
   outline: 'none',
   width: '100%',
+  boxSizing: 'border-box',
+  fontFamily: 'var(--font-sans)',
   transition: 'border-color var(--transition-fast)',
 }
 
-// ── IntegrationRow ────────────────────────────────────────────────────────────
-
-interface IntegrationRowProps {
-  name: string
-  description: string
-  connected: boolean
-  detail?: string
-  authUrl: string
-  onDisconnect: () => Promise<void>
-  accentColor?: string
+const editorBox: React.CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-3)',
+  padding: 'var(--space-3)',
+  backgroundColor: 'var(--color-bg)',
+  border: '1px solid var(--color-border)',
+  borderRadius: 'var(--radius-lg)',
 }
 
-function IntegrationRow({ name, description, connected, detail, authUrl, onDisconnect, accentColor = 'var(--color-accent)' }: IntegrationRowProps) {
-  const [disconnecting, setDisconnecting] = useState(false)
+const chipOff: React.CSSProperties = {
+  border: '1px solid var(--color-border)',
+  background: 'var(--color-surface)',
+  borderRadius: 'var(--radius-full)',
+  padding: '6px 12px',
+  fontSize: 'var(--text-sm)',
+  cursor: 'pointer',
+  color: 'var(--color-text-primary)',
+  fontFamily: 'var(--font-sans)',
+}
 
-  async function handleDisconnect() {
-    setDisconnecting(true)
-    await onDisconnect()
-    setDisconnecting(false)
-  }
-
-  return (
-    <div style={{
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      padding: 'var(--space-4)',
-      backgroundColor: 'var(--color-bg)',
-      borderRadius: 'var(--radius-md)',
-      border: '1px solid var(--color-border)',
-      gap: 'var(--space-4)',
-      flexWrap: 'wrap',
-    }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flex: 1, minWidth: 200 }}>
-        <div style={{
-          width: 36, height: 36,
-          borderRadius: 'var(--radius-md)',
-          backgroundColor: `${accentColor}18`,
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          fontSize: 18,
-          flexShrink: 0,
-        }}>
-          {name === 'Google Calendar' ? '📅' : '🔗'}
-        </div>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-            <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>{name}</span>
-            {connected ? (
-              <CheckCircle size={14} style={{ color: 'var(--color-success)' }} />
-            ) : (
-              <XCircle size={14} style={{ color: 'var(--color-text-muted)' }} />
-            )}
-          </div>
-          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>
-            {connected && detail ? detail : description}
-          </span>
-        </div>
-      </div>
-
-      {connected ? (
-        <button
-          onClick={handleDisconnect}
-          disabled={disconnecting}
-          style={{
-            padding: '6px 14px',
-            borderRadius: 'var(--radius-md)',
-            border: '1.5px solid var(--color-border)',
-            backgroundColor: 'transparent',
-            color: 'var(--color-text-secondary)',
-            fontSize: 'var(--text-xs)',
-            fontWeight: 500,
-            cursor: disconnecting ? 'not-allowed' : 'pointer',
-          }}
-        >
-          {disconnecting ? 'Disconnecting…' : 'Disconnect'}
-        </button>
-      ) : (
-        <a
-          href={authUrl}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 'var(--space-1)',
-            padding: '6px 14px',
-            borderRadius: 'var(--radius-md)',
-            backgroundColor: accentColor,
-            color: '#fff',
-            fontSize: 'var(--text-xs)',
-            fontWeight: 500,
-            textDecoration: 'none',
-          }}
-        >
-          <ExternalLink size={12} />
-          Connect
-        </a>
-      )}
-    </div>
-  )
+const chipOn: React.CSSProperties = {
+  ...chipOff,
+  background: 'var(--color-accent-light)',
+  borderColor: 'var(--color-accent)',
+  color: 'var(--color-accent-dark)',
+  fontWeight: 600,
 }
