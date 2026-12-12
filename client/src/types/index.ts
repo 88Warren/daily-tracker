@@ -75,10 +75,20 @@ export interface FoodEntry {
 export interface FoodResponse {
   date: string
   entries: FoodEntry[]
+  confirmed: boolean
 }
 
-export interface FoodAllResponse {
-  entries: FoodEntry[]
+/** Remembered values used to pre-fill a food. Not part of any day's log. */
+export interface FoodLibraryItem {
+  id: number
+  name: string
+  kcal: number
+  protein_g: number
+  grams_qty: number | null
+}
+
+export interface FoodLibraryResponse {
+  entries: FoodLibraryItem[]
 }
 
 // ── Drinks ────────────────────────────────────────────────────────────────────
@@ -132,6 +142,10 @@ export interface WorkoutSet {
   exercise: string
   kg: number | null
   reps: number
+  superset_with: string | null
+  superset_kg: number | null
+  superset_reps: number | null
+  single_leg: number
   created_at: string
 }
 
@@ -139,12 +153,20 @@ export interface WorkoutsResponse {
   date?: string
   exercise?: string
   sets: WorkoutSet[]
+  note?: string
+  confirmed?: boolean
 }
 
-export interface WorkoutsRangeResponse {
+export interface WorkoutDay {
+  date: string
+  note: string
+  sets: WorkoutSet[]
+}
+
+export interface WorkoutDaysResponse {
   start: string
   end: string
-  sets: WorkoutSet[]
+  days: WorkoutDay[]
 }
 
 // ── Books ─────────────────────────────────────────────────────────────────────
@@ -191,6 +213,8 @@ export interface CustomGoal {
   q2: number | null
   q3: number | null
   q4: number | null
+  /** Yearly goals: first year it is no longer tracked (its logs are kept). */
+  stopped_year: number | null
   sort_order: number
   /** Value logged on the requested date. */
   today_value: number
@@ -215,6 +239,7 @@ export interface CustomGoalInput {
   display?: GoalDisplay
   rollup?: boolean
   fed_by_id?: number | null
+  stopped_year?: number | null
   q1?: number | null
   q2?: number | null
   q3?: number | null
@@ -258,12 +283,8 @@ export interface LiftPoint {
 }
 
 export interface TrendsSummary {
-  workout_days: number
-  total_km: number
   total_units: number
   drink_free_days: number
-  avg_protein: number | null
-  avg_calories: number | null
 }
 
 export interface TrendsResponse {
@@ -285,6 +306,20 @@ export interface DailyLogsResponse {
   logs: HabitLog[]
 }
 
+export interface ParkrunEntry {
+  id: number
+  date: string
+  kind: 'trelai' | 'tourist'
+  event: string | null
+  time: string | null
+}
+
+export interface ParkrunsResponse {
+  start: string
+  end: string
+  parkruns: ParkrunEntry[]
+}
+
 export interface YearlyGoalsResponse {
   year: number
   goals: YearlyGoal[]
@@ -296,12 +331,29 @@ export interface WeeklyGoalsResponse {
   goals: WeeklyGoal[]
 }
 
-export interface MetricsLatestResponse {
-  latest: BodyMetric | null
-  latest_body_fat: BodyMetric | null
-}
-
 export interface MetricsHistoryResponse {
   metrics: BodyMetric[]
 }
 
+
+// ── Workout programmes ────────────────────────────────────────────────────────
+
+export interface ProgrammeDay {
+  name: string
+  exercises: string[]
+}
+
+export interface Programme {
+  id: number
+  name: string
+  active: boolean
+  days: ProgrammeDay[]
+}
+
+export interface CustomExercise {
+  id: number
+  name: string
+  sets: number
+  reps: number
+  kg: number | null
+}

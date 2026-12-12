@@ -1,14 +1,24 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { format } from 'date-fns'
 import { Card } from './Card'
+import { Modal } from './Modal'
 import {
   getWorkouts,
   getWorkoutHistory,
   addWorkoutSet,
   deleteWorkoutSet,
+  saveWorkoutNote,
+  setWorkoutDayConfirmed,
 } from '../api/workouts'
-import { upsertLog } from '../api/logs'
-import type { WorkoutSet } from '../types'
+import {
+  getProgrammes,
+  createProgramme,
+  updateProgramme,
+  activateProgramme,
+  deleteProgramme,
+} from '../api/programmes'
+import { getCustomExercises, createCustomExercise, deleteCustomExercise } from '../api/exercises'
+import type { WorkoutSet, Programme, ProgrammeDay, CustomExercise } from '../types'
 
 // ── Programme data ────────────────────────────────────────────────────────────
 
@@ -113,6 +123,35 @@ function allExercises(): string[] {
   return Array.from(new Set([...fromProg, ...fromExtra])).sort((a, b) => a.localeCompare(b))
 }
 
+const SLOT_COUNT = 8
+
+// One-off: the first programme is built from the built-in plan plus any
+// exercise/day-order edits previously kept in this browser's localStorage.
+function buildSeedDays(): ProgrammeDay[] {
+  let order = PROGRAMME.map((_, i) => i)
+  let plans: Record<string, unknown> = {}
+  try {
+    const raw = JSON.parse(localStorage.getItem('workout_day_order') || 'null')
+    if (Array.isArray(raw) && raw.length === order.length && order.every((i) => raw.includes(i))) order = raw
+  } catch { /* ignore */ }
+  try {
+    const raw = JSON.parse(localStorage.getItem('workout_plans') || 'null')
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) plans = raw
+  } catch { /* ignore */ }
+  return order.map((progIdx, pos) => {
+    const custom = plans[String(progIdx)]
+    const base = Array.isArray(custom) && custom.every((x) => typeof x === 'string')
+      ? (custom as string[])
+      : PROGRAMME[progIdx].exercises.map((e) => e.name)
+    return {
+      name: `Day ${pos + 1}`,
+      exercises: Array.from({ length: SLOT_COUNT }, (_, i) => base[i] ?? ''),
+    }
+  })
+}
+
+const BLANK_DAY = (n: number): ProgrammeDay => ({ name: `Day ${n}`, exercises: Array(SLOT_COUNT).fill('') })
+
 // ── Props ─────────────────────────────────────────────────────────────────────
 
 interface WorkoutBuilderProps {
@@ -124,12 +163,42 @@ interface WorkoutBuilderProps {
 export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
   const today = date || format(new Date(), 'yyyy-MM-dd')
 
-  // Per-day slot plan stored locally (day index + 8 slots)
+  // Programmes (server-stored). The active one drives the day chips and slots.
+  const [programmes, setProgrammes] = useState<Programme[]>([])
+  const [progLoading, setProgLoading] = useState(true)
+  const [progError, setProgError] = useState('')
   const [dayIndex, setDayIndex] = useState(0)
-  const [slots, setSlots] = useState<string[]>(() =>
-    PROGRAMME[0].exercises.map((e) => e.name)
-  )
-  const [customPlan, setCustomPlan] = useState(false)
+  const [reorder, setReorder] = useState(false)
+  const [progModalOpen, setProgModalOpen] = useState(false)
+  const [renameValue, setRenameValue] = useState('')
+  const [newProgName, setNewProgName] = useState('')
+  const [keepExercises, setKeepExercises] = useState(false)
+  // Days for the programme being created: name + which current day it came from (null = new)
+  const [newDays, setNewDays] = useState<Array<{ name: string; src: number | null }>>([])
+
+  const programme = programmes.find((p) => p.active) ?? programmes[0]
+  const days: ProgrammeDay[] = programme?.days ?? []
+  const di = Math.min(dayIndex, Math.max(days.length - 1, 0))
+  const baseSlots = days[di]?.exercises ?? []
+  const slots = Array.from({ length: Math.max(SLOT_COUNT, baseSlots.length) }, (_, i) => baseSlots[i] ?? '')
+
+  function setDaysLocal(nextDays: ProgrammeDay[]) {
+    if (!programme) return
+    const id = programme.id
+    setProgrammes((ps) => ps.map((p) => (p.id === id ? { ...p, days: nextDays } : p)))
+  }
+
+  function saveDays(nextDays: ProgrammeDay[]) {
+    if (!programme) return
+    setDaysLocal(nextDays)
+    updateProgramme(programme.id, { days: nextDays })
+      .then(() => setProgError(''))
+      .catch(() => setProgError('Could not save changes to the programme.'))
+  }
+
+  function setSlots(next: string[]) {
+    saveDays(days.map((d, i) => (i === di ? { ...d, exercises: next } : d)))
+  }
 
   // Sets logged today
   const [sets, setSets] = useState<WorkoutSet[]>([])
@@ -142,62 +211,270 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
   const [logReps, setLogReps] = useState('')
   const [logSets, setLogSets] = useState('1')
   const [logHint, setLogHint] = useState('')
+  const [logSingle, setLogSingle] = useState(false)
+  const [logSuperset, setLogSuperset] = useState('')
+  const [logSupersetKg, setLogSupersetKg] = useState('')
+  const [logSupersetReps, setLogSupersetReps] = useState('')
+  const [supersetQuery, setSupersetQuery] = useState('')
   const [loggingPending, setLoggingPending] = useState(false)
+
+  // Day notes + saved state
+  const [note, setNote] = useState('')
+  const [savedNote, setSavedNote] = useState('')
+  const [confirmed, setConfirmed] = useState(false)
+  const [dayBusy, setDayBusy] = useState(false)
+  const [dayError, setDayError] = useState('')
 
   // Exercise picker
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerSlot, setPickerSlot] = useState<number | null>(null)
   const [pickerQuery, setPickerQuery] = useState('')
 
+  // Custom exercises (server-stored) + the add-exercise modal
+  const [customEx, setCustomEx] = useState<CustomExercise[]>([])
+  const [newExOpen, setNewExOpen] = useState(false)
+  const [newExSlot, setNewExSlot] = useState<number | null>(null)
+  const [newExName, setNewExName] = useState('')
+  const [newExSets, setNewExSets] = useState('3')
+  const [newExReps, setNewExReps] = useState('10')
+  const [newExKg, setNewExKg] = useState('')
+  const [newExError, setNewExError] = useState('')
+  const [newExBusy, setNewExBusy] = useState(false)
+
   // Library search
   const [libQuery, setLibQuery] = useState('')
 
   const kgRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    getCustomExercises().then(setCustomEx).catch(() => { /* built-in list still works */ })
+  }, [])
+
+  // Built-in targets plus any user-created exercises
+  const meta = useMemo(() => {
+    const m: Record<string, { sets: number; reps: number; kg: number | null; note: string }> = { ...META }
+    customEx.forEach((e) => { m[e.name] = { sets: e.sets, reps: e.reps, kg: e.kg, note: '' } })
+    return m
+  }, [customEx])
+
+  // Load programmes (seed the first one if there are none yet)
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        let list = await getProgrammes()
+        if (list.length === 0) {
+          const created = await createProgramme('Full body', buildSeedDays())
+          list = [created]
+        }
+        if (!cancelled) setProgrammes(list)
+      } catch {
+        if (!cancelled) setProgError('Could not load your programmes.')
+      } finally {
+        if (!cancelled) setProgLoading(false)
+      }
+    })()
+    return () => { cancelled = true }
+  }, [])
 
   // Load sets for today
   useEffect(() => {
     setLoading(true)
     setError(false)
     getWorkouts(today)
-      .then((r) => setSets(r.sets))
+      .then((r) => {
+        setSets(r.sets)
+        setNote(r.note ?? '')
+        setSavedNote(r.note ?? '')
+        setConfirmed(!!r.confirmed)
+      })
       .catch(() => setError(true))
       .finally(() => setLoading(false))
   }, [today])
 
   // Switch programme day
   function switchDay(idx: number) {
-    if (customPlan) return
     setDayIndex(idx)
-    setSlots(PROGRAMME[idx].exercises.map((e) => e.name))
   }
 
-  function resetPlan() {
-    setCustomPlan(false)
-    setSlots(PROGRAMME[dayIndex].exercises.map((e) => e.name))
+  // Swap a day with its neighbour (dir -1 = earlier, +1 = later)
+  function moveDay(pos: number, dir: -1 | 1) {
+    const to = pos + dir
+    if (to < 0 || to >= days.length) return
+    const next = [...days]
+    ;[next[pos], next[to]] = [next[to], next[pos]]
+    saveDays(next)
+    // keep the selection on the same content
+    if (di === pos) setDayIndex(to)
+    else if (di === to) setDayIndex(pos)
+  }
+
+  function addDay() {
+    if (days.length >= 7) return
+    saveDays([...days, BLANK_DAY(days.length + 1)])
+    setDayIndex(days.length)
+  }
+
+  function deleteDay() {
+    if (days.length <= 1) return
+    const d = days[di]
+    if (d.exercises.some(Boolean) && !window.confirm(`Delete "${d.name}" and its exercises?`)) return
+    saveDays(days.filter((_, i) => i !== di))
+    setDayIndex(Math.max(0, di - 1))
+  }
+
+  function renameDayLocal(name: string) {
+    setDaysLocal(days.map((d, i) => (i === di ? { ...d, name } : d)))
+  }
+
+  function commitDayName() {
+    const name = days[di]?.name.trim() || `Day ${di + 1}`
+    saveDays(days.map((d, i) => (i === di ? { ...d, name } : d)))
+  }
+
+  // ── Programme management ──
+  async function reloadProgrammes() {
+    setProgrammes(await getProgrammes())
+  }
+
+  async function switchProgramme(id: number) {
+    if (programme?.id === id) { setProgModalOpen(false); return }
+    try {
+      await activateProgramme(id)
+      setProgrammes((ps) => ps.map((p) => ({ ...p, active: p.id === id })))
+      setDayIndex(0)
+      setProgModalOpen(false)
+    } catch {
+      setProgError('Could not switch programme.')
+    }
+  }
+
+  async function handleCreateProgramme() {
+    const name = newProgName.trim()
+    if (!name) return
+    try {
+      // Exercises start empty unless "keep" is ticked (and the day came from the current programme)
+      const startDays: ProgrammeDay[] = newDays.length
+        ? newDays.map((d, i) => ({
+            name: d.name.trim() || `Day ${i + 1}`,
+            exercises: keepExercises && d.src !== null ? days[d.src].exercises : Array(SLOT_COUNT).fill(''),
+          }))
+        : [BLANK_DAY(1)]
+      const created = await createProgramme(name, startDays)
+      await activateProgramme(created.id)
+      await reloadProgrammes()
+      setNewProgName('')
+      setDayIndex(0)
+      setProgModalOpen(false)
+    } catch {
+      setProgError('Could not create the programme.')
+    }
+  }
+
+  async function handleRenameProgramme() {
+    const name = renameValue.trim()
+    if (!programme || !name || name === programme.name) return
+    try {
+      await updateProgramme(programme.id, { name })
+      setProgrammes((ps) => ps.map((p) => (p.id === programme.id ? { ...p, name } : p)))
+    } catch {
+      setProgError('Could not rename the programme.')
+    }
+  }
+
+  async function handleDeleteProgramme() {
+    if (!programme || programmes.length <= 1) return
+    if (!window.confirm(`Delete programme "${programme.name}"? Logged workouts are not affected.`)) return
+    try {
+      await deleteProgramme(programme.id)
+      await reloadProgrammes()
+      setDayIndex(0)
+      setProgModalOpen(false)
+    } catch {
+      setProgError('Could not delete the programme.')
+    }
+  }
+
+  function moveSlot(idx: number, dir: -1 | 1) {
+    const to = idx + dir
+    if (to < 0 || to >= slots.length) return
+    const next = [...slots]
+    ;[next[idx], next[to]] = [next[to], next[idx]]
+    setSlots(next)
   }
 
   function placeExercise(slotIdx: number, name: string) {
     const next = [...slots]
     next[slotIdx] = name
     setSlots(next)
-    setCustomPlan(true)
   }
 
   function clearSlot(slotIdx: number) {
     const next = [...slots]
     next[slotIdx] = ''
     setSlots(next)
-    setCustomPlan(true)
+  }
+
+  function openNewExercise(name = '', slot: number | null = null) {
+    setNewExName(name)
+    setNewExSlot(slot)
+    setNewExSets('3')
+    setNewExReps('10')
+    setNewExKg('')
+    setNewExError('')
+    setPickerOpen(false)
+    setNewExOpen(true)
+  }
+
+  async function handleCreateExercise() {
+    const name = newExName.trim().replace(/\s+/g, ' ')
+    if (!name || newExBusy) return
+    if (allEx.some((n) => n.toLowerCase() === name.toLowerCase())) {
+      setNewExError('That exercise already exists.')
+      return
+    }
+    setNewExBusy(true)
+    try {
+      const created = await createCustomExercise({
+        name,
+        sets: parseInt(newExSets) || 3,
+        reps: parseInt(newExReps) || 10,
+        kg: newExKg ? parseFloat(newExKg) : null,
+      })
+      setCustomEx((prev) => [...prev, created])
+      if (newExSlot !== null) placeExercise(newExSlot, created.name)
+      setNewExOpen(false)
+    } catch {
+      setNewExError('Could not save the exercise. Check the server and try again.')
+    } finally {
+      setNewExBusy(false)
+    }
+  }
+
+  async function handleDeleteExercise(e: CustomExercise) {
+    if (!window.confirm(`Delete "${e.name}" from your exercises? Logged sets are not affected.`)) return
+    try {
+      await deleteCustomExercise(e.id)
+      setCustomEx((prev) => prev.filter((x) => x.id !== e.id))
+    } catch {
+      setProgError('Could not delete the exercise.')
+    }
   }
 
   // Open log sheet for an exercise
   async function openLog(name: string) {
-    const m = META[name] || { sets: 3, reps: 10, kg: null, note: '' }
+    if (confirmed) return
+    const m = meta[name] || { sets: 3, reps: 10, kg: null, note: '' }
     setLogTarget(name)
     setLogSets(String(m.sets))
     setLogReps(String(m.reps))
     setLogKg(m.kg != null ? String(m.kg) : '')
     setLogHint('')
+    setLogSingle(false)
+    setLogSuperset('')
+    setLogSupersetKg('')
+    setLogSupersetReps('')
+    setSupersetQuery('')
     setPickerOpen(false)
 
     // Fetch last logged set for this exercise as a hint
@@ -231,12 +508,19 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
     try {
       const saved: WorkoutSet[] = []
       for (let i = 0; i < n; i++) {
-        const s = await addWorkoutSet({ date: today, exercise: logTarget, kg, reps })
+        const s = await addWorkoutSet({
+          date: today,
+          exercise: logTarget,
+          kg,
+          reps,
+          single_leg: logSingle || undefined,
+          superset_with: logSuperset || undefined,
+          superset_kg: logSuperset && logSupersetKg ? parseFloat(logSupersetKg) : undefined,
+          superset_reps: logSuperset ? parseInt(logSupersetReps) || reps : undefined,
+        })
         saved.push(s)
       }
       setSets((prev) => [...prev, ...saved])
-      // Mark weights_session in habit_logs
-      await upsertLog({ date: today, habit_key: 'weights_session', value: 1 })
       setLogTarget(null)
     } catch {
       // keep sheet open — user can retry
@@ -255,10 +539,49 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
     }
   }
 
-  const setsForExercise = (name: string) => sets.filter((s) => s.exercise === name)
-  const formatSet = (s: WorkoutSet) => `${s.kg != null ? s.kg + ' kg' : 'BW'} × ${s.reps}`
+  async function handleNoteBlur() {
+    if (confirmed || note === savedNote) return
+    try {
+      await saveWorkoutNote(today, note)
+      setSavedNote(note)
+      setDayError('')
+    } catch {
+      setDayError('Could not save the note. Check the server and try again.')
+    }
+  }
 
-  const allEx = allExercises()
+  async function handleConfirm(next: boolean) {
+    setDayBusy(true)
+    setDayError('')
+    try {
+      await setWorkoutDayConfirmed(today, next, next ? note : undefined)
+      setConfirmed(next)
+      if (next) setSavedNote(note.trim())
+      if (next) setNote(note.trim())
+      setLogTarget(null)
+      setPickerOpen(false)
+    } catch {
+      setDayError(next ? 'Could not save the day.' : 'Could not reopen the day.')
+    } finally {
+      setDayBusy(false)
+    }
+  }
+
+  const canSaveDay = sets.length > 0 || note.trim().length > 0
+
+  const setsForExercise = (name: string) => sets.filter((s) => s.exercise === name)
+  const formatSet = (s: WorkoutSet) => `${s.kg != null ? s.kg + ' kg' : 'BW'} × ${s.reps}${s.single_leg ? ' single leg' : ''}`
+  const formatSetFull = (s: WorkoutSet) =>
+    formatSet(s) +
+    (s.superset_with
+      ? ` + ${s.superset_with} ${s.superset_kg != null ? s.superset_kg + ' kg' : 'BW'} × ${s.superset_reps ?? s.reps}`
+      : '')
+
+  const allEx = useMemo(
+    () => Array.from(new Set([...allExercises(), ...customEx.map((e) => e.name)])).sort((a, b) => a.localeCompare(b)),
+    [customEx],
+  )
+  const customNames = new Set(customEx.map((e) => e.name))
   const filteredLib = allEx.filter((n) =>
     n.toLowerCase().includes(libQuery.toLowerCase())
   )
@@ -268,16 +591,54 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
 
   return (
     <section>
+      {/* ── Save day ── */}
+      <div style={{ marginBottom: 'var(--space-4)' }}>
+        {confirmed ? (
+          <button onClick={() => handleConfirm(false)} disabled={dayBusy} style={{ ...outlineBtnStyle, width: '100%' }}>
+            Reopen day
+          </button>
+        ) : (
+          <button
+            onClick={() => handleConfirm(true)}
+            disabled={dayBusy || loading || error || !canSaveDay}
+            style={{
+              ...outlineBtnStyle,
+              width: '100%',
+              opacity: dayBusy || loading || error || !canSaveDay ? 0.5 : 1,
+              cursor: dayBusy || loading || error || !canSaveDay ? 'not-allowed' : 'pointer',
+            }}
+          >
+            Save day
+          </button>
+        )}
+        {confirmed && (
+          <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', margin: '8px 0 0' }}>
+            Today is saved. Reopen the day to make changes.
+          </p>
+        )}
+        {dayError && (
+          <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', margin: '8px 0 0' }}>{dayError}</p>
+        )}
+      </div>
+
       {/* ── Plan card ── */}
       <Card>
         {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', padding: '10px 0 4px' }}>
-          <h2 style={panelTitleStyle}>Workout</h2>
-          {customPlan && (
-            <button onClick={resetPlan} style={linkBtnStyle}>
-              Reset plan
-            </button>
-          )}
+          <button
+            onClick={() => {
+              setRenameValue(programme?.name ?? '')
+              setNewDays(days.map((d, i) => ({ name: d.name, src: i })))
+              setProgModalOpen(true)
+            }}
+            style={{ ...panelTitleStyle, background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'var(--color-text-primary)', textAlign: 'left' }}
+            aria-label="Choose programme"
+          >
+            {programme?.name ?? 'Workout'} <span style={{ color: 'var(--color-text-muted)', fontWeight: 400 }}>▾</span>
+          </button>
+          <button onClick={() => setReorder((r) => !r)} style={linkBtnStyle}>
+            {reorder ? 'Done' : 'Edit'}
+          </button>
         </div>
 
         <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', marginBottom: 8 }}>
@@ -286,25 +647,69 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
 
         {/* Day chips */}
         <div style={chipRowStyle}>
-          {PROGRAMME.map((d, i) => (
-            <button
-              key={i}
-              onClick={() => switchDay(i)}
-              style={i === dayIndex && !customPlan ? selectedChipStyle : chipStyle}
-            >
-              {d.label}
-            </button>
+          {days.map((d, i) => (
+            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+              {reorder && (
+                <button
+                  onClick={() => moveDay(i, -1)}
+                  disabled={i === 0}
+                  style={{ ...arrowBtnStyle, opacity: i === 0 ? 0.3 : 1 }}
+                  aria-label={`Move ${d.name} earlier`}
+                >
+                  ◀
+                </button>
+              )}
+              <button
+                onClick={() => switchDay(i)}
+                style={i === di ? selectedChipStyle : chipStyle}
+              >
+                {d.name}
+              </button>
+              {reorder && (
+                <button
+                  onClick={() => moveDay(i, 1)}
+                  disabled={i === days.length - 1}
+                  style={{ ...arrowBtnStyle, opacity: i === days.length - 1 ? 0.3 : 1 }}
+                  aria-label={`Move ${d.name} later`}
+                >
+                  ▶
+                </button>
+              )}
+            </div>
           ))}
+          {reorder && days.length < 7 && (
+            <button onClick={addDay} style={chipStyle}>+ Day</button>
+          )}
         </div>
 
+        {reorder && days[di] && (
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '0 0 8px' }}>
+            <input
+              value={days[di].name}
+              onChange={(e) => renameDayLocal(e.target.value)}
+              onBlur={commitDayName}
+              maxLength={40}
+              aria-label="Day name"
+              style={{ ...inputStyle, marginTop: 0, flex: 1 }}
+            />
+            {days.length > 1 && (
+              <button onClick={deleteDay} style={linkBtnStyle}>Delete day</button>
+            )}
+          </div>
+        )}
+
+        {progError && (
+          <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', margin: '0 0 8px' }}>{progError}</p>
+        )}
+
         {/* Slots */}
-        {loading ? (
+        {loading || progLoading ? (
           [0,1,2,3].map((i) => <SkeletonSlot key={i} />)
         ) : error ? (
           <ErrorRow />
         ) : (
           slots.map((name, slotIdx) => {
-            const m = name ? META[name] : null
+            const m = name ? meta[name] : null
             const done = name ? setsForExercise(name) : []
             const target = m?.sets ?? 0
             const isDone = done.length >= target && target > 0
@@ -316,7 +721,8 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
 
                 {/* Exercise button */}
                 <button
-                  style={slotBtnStyle}
+                  style={{ ...slotBtnStyle, cursor: confirmed ? 'default' : 'pointer' }}
+                  disabled={confirmed}
                   onClick={() => {
                     if (name) openLog(name)
                     else {
@@ -332,7 +738,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
                       <span>{name}</span>
                       <small style={{ display: 'block', color: 'var(--color-text-muted)', fontSize: 'var(--text-xs)', marginTop: 2 }}>
                         {m?.note || `${m?.sets} × ${m?.reps}`}
-                        {done.length > 0 && `, done: ${done.map(formatSet).join(', ')}`}
+                        {done.length > 0 && `, done: ${done.map((x) => formatSet(x).replace(' single leg', ' SL') + (x.superset_with ? ' SS' : '')).join(', ')}`}
                       </small>
                     </>
                   ) : (
@@ -340,8 +746,30 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
                   )}
                 </button>
 
+                {/* Reorder arrows */}
+                {reorder && (
+                  <>
+                    <button
+                      onClick={() => moveSlot(slotIdx, -1)}
+                      disabled={slotIdx === 0}
+                      style={{ ...arrowBtnStyle, opacity: slotIdx === 0 ? 0.3 : 1 }}
+                      aria-label="Move up"
+                    >
+                      ▲
+                    </button>
+                    <button
+                      onClick={() => moveSlot(slotIdx, 1)}
+                      disabled={slotIdx === slots.length - 1}
+                      style={{ ...arrowBtnStyle, opacity: slotIdx === slots.length - 1 ? 0.3 : 1 }}
+                      aria-label="Move down"
+                    >
+                      ▼
+                    </button>
+                  </>
+                )}
+
                 {/* Log / Done button */}
-                {name && (
+                {name && !reorder && !confirmed && (
                   <button
                     style={isDone ? doneChipStyle : logChipStyle}
                     onClick={() => openLog(name)}
@@ -351,7 +779,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
                 )}
 
                 {/* Clear slot */}
-                {name && (
+                {name && !reorder && !confirmed && (
                   <button
                     onClick={() => clearSlot(slotIdx)}
                     style={clearBtnStyle}
@@ -366,14 +794,161 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
         )}
       </Card>
 
-      {/* ── Log sheet (inline) ── */}
-      {logTarget && (
-        <Card style={{ marginTop: 'var(--space-4)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 0 12px' }}>
-            <h3 style={{ margin: 0, fontSize: 'var(--text-base)', fontWeight: 700 }}>{logTarget}</h3>
-            <button onClick={() => setLogTarget(null)} style={clearBtnStyle} aria-label="Close">×</button>
-          </div>
+      {/* ── Notes ── */}
+      <Card style={{ marginTop: 'var(--space-4)' }}>
+        <div style={{ padding: '10px 0 4px' }}>
+          <h2 style={panelTitleStyle}>Notes</h2>
+          <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', marginTop: 2 }}>
+            Why weights dropped, a missed session, how it felt.
+          </p>
+        </div>
+        <textarea
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          onBlur={handleNoteBlur}
+          disabled={confirmed}
+          rows={3}
+          placeholder="Add a note for today…"
+          style={{ ...inputStyle, margin: '8px 0 0', resize: 'vertical', fontFamily: 'inherit', opacity: confirmed ? 0.7 : 1 }}
+        />
+      </Card>
 
+      {/* ── New exercise modal ── */}
+      <Modal open={newExOpen} onClose={() => setNewExOpen(false)} title="New exercise">
+        <label style={labelStyle}>
+          Name
+          <input
+            value={newExName}
+            onChange={(e) => { setNewExName(e.target.value); setNewExError('') }}
+            maxLength={80}
+            style={inputStyle}
+            autoFocus
+          />
+        </label>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+          <label style={labelStyle}>
+            Sets
+            <input type="number" inputMode="numeric" value={newExSets} onChange={(e) => setNewExSets(e.target.value)} style={inputStyle} />
+          </label>
+          <label style={labelStyle}>
+            Reps
+            <input type="number" inputMode="numeric" value={newExReps} onChange={(e) => setNewExReps(e.target.value)} style={inputStyle} />
+          </label>
+          <label style={labelStyle}>
+            kg
+            <input type="number" inputMode="decimal" step="0.1" value={newExKg} onChange={(e) => setNewExKg(e.target.value)} style={inputStyle} placeholder="BW" />
+          </label>
+        </div>
+        {newExError && (
+          <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', margin: 0 }}>{newExError}</p>
+        )}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 4 }}>
+          <button onClick={() => setNewExOpen(false)} style={outlineBtnStyle}>Cancel</button>
+          <button
+            onClick={handleCreateExercise}
+            disabled={!newExName.trim() || newExBusy}
+            style={{ ...goldBtnStyle, opacity: !newExName.trim() || newExBusy ? 0.5 : 1 }}
+          >
+            {newExBusy ? 'Saving…' : newExSlot !== null ? 'Add to slot' : 'Add exercise'}
+          </button>
+        </div>
+      </Modal>
+
+      {/* ── Programmes modal ── */}
+      <Modal open={progModalOpen} onClose={() => setProgModalOpen(false)} title="Programmes">
+        <div style={{ maxHeight: 180, overflowY: 'auto' }}>
+          {programmes.map((p) => (
+            <button
+              key={p.id}
+              onClick={() => switchProgramme(p.id)}
+              style={{ ...libRowBtnStyle, display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--color-border)' }}
+            >
+              <span>{p.name}</span>
+              {p.id === programme?.id && (
+                <span style={{ color: 'var(--color-accent-dark)', fontWeight: 700, fontSize: 'var(--text-xs)' }}>In use</span>
+              )}
+            </button>
+          ))}
+        </div>
+
+        <label style={labelStyle}>
+          Rename current
+          <div style={{ display: 'flex', gap: 8 }}>
+            <input
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              maxLength={60}
+              style={inputStyle}
+            />
+            <button onClick={handleRenameProgramme} style={{ ...outlineBtnStyle, marginTop: 4, padding: '8px 14px' }}>Save</button>
+          </div>
+        </label>
+
+        <label style={labelStyle}>
+          New programme name
+          <input
+            value={newProgName}
+            onChange={(e) => setNewProgName(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && handleCreateProgramme()}
+            placeholder="e.g. Push / Pull / Legs"
+            maxLength={60}
+            style={inputStyle}
+          />
+        </label>
+        <div style={labelStyle}>
+          Days in the new programme
+          {newDays.map((d, i) => (
+            <div key={i} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <input
+                value={d.name}
+                onChange={(e) => setNewDays((prev) => prev.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
+                maxLength={40}
+                placeholder={`Day ${i + 1} (e.g. Push, Back, Legs)`}
+                aria-label={`Day ${i + 1} name`}
+                style={inputStyle}
+              />
+              {newDays.length > 1 && (
+                <button
+                  onClick={() => setNewDays((prev) => prev.filter((_, j) => j !== i))}
+                  style={clearBtnStyle}
+                  aria-label={`Remove day ${i + 1}`}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          ))}
+          {newDays.length < 7 && (
+            <button
+              onClick={() => setNewDays((prev) => [...prev, { name: `Day ${prev.length + 1}`, src: null }])}
+              style={{ ...linkBtnStyle, marginTop: 6 }}
+            >
+              + Add day
+            </button>
+          )}
+        </div>
+        <label style={{ ...labelStyle, display: 'flex', gap: 8, alignItems: 'center' }}>
+          <input type="checkbox" checked={keepExercises} onChange={(e) => setKeepExercises(e.target.checked)} />
+          Keep the current exercises (otherwise they start empty)
+        </label>
+        <button
+          onClick={handleCreateProgramme}
+          disabled={!newProgName.trim()}
+          style={{ ...goldBtnStyle, opacity: newProgName.trim() ? 1 : 0.5, cursor: newProgName.trim() ? 'pointer' : 'not-allowed' }}
+        >
+          Create programme
+        </button>
+
+        {programmes.length > 1 && (
+          <button onClick={handleDeleteProgramme} style={{ ...linkBtnStyle, alignSelf: 'flex-start', marginTop: 4 }}>
+            Delete current programme
+          </button>
+        )}
+      </Modal>
+
+      {/* ── Log modal ── */}
+      <Modal open={!!logTarget} onClose={() => setLogTarget(null)} title={logTarget ?? ''}>
+        {logTarget && (<>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 10 }}>
             <label style={labelStyle}>
               Weight (kg)
@@ -414,6 +989,86 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
             />
           </label>
 
+          <label style={{ ...labelStyle, display: 'flex', gap: 8, alignItems: 'center', marginTop: 10 }}>
+            <input type="checkbox" checked={logSingle} onChange={(e) => setLogSingle(e.target.checked)} />
+            Single leg / one side
+          </label>
+
+          {/* Superset (optional): search by name, partner has its own weight */}
+          <div style={{ marginTop: 10 }}>
+            <span style={labelStyle}>Superset with (optional)</span>
+            {logSuperset ? (
+              <>
+                <div style={{ ...inputStyle, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <span>{logSuperset}</span>
+                  <button
+                    onClick={() => { setLogSuperset(''); setLogSupersetKg(''); setLogSupersetReps(''); setSupersetQuery('') }}
+                    style={clearBtnStyle}
+                    aria-label="Remove superset"
+                  >
+                    ×
+                  </button>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 6 }}>
+                  <label style={labelStyle}>
+                    Weight (kg)
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      step="0.1"
+                      value={logSupersetKg}
+                      onChange={(e) => setLogSupersetKg(e.target.value)}
+                      style={inputStyle}
+                      placeholder="BW"
+                    />
+                  </label>
+                  <label style={labelStyle}>
+                    Reps
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      value={logSupersetReps}
+                      onChange={(e) => setLogSupersetReps(e.target.value)}
+                      style={inputStyle}
+                    />
+                  </label>
+                </div>
+              </>
+            ) : (
+              <>
+                <input
+                  type="search"
+                  value={supersetQuery}
+                  onChange={(e) => setSupersetQuery(e.target.value)}
+                  placeholder="Search exercises…"
+                  style={inputStyle}
+                />
+                {supersetQuery.trim() && (
+                  <div style={{ maxHeight: 150, overflowY: 'auto', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', marginTop: 4 }}>
+                    {allEx
+                      .filter((n) => n !== logTarget && n.toLowerCase().includes(supersetQuery.trim().toLowerCase()))
+                      .slice(0, 8)
+                      .map((n) => (
+                        <button
+                          key={n}
+                          onClick={() => {
+                            setLogSuperset(n)
+                            const kg = meta[n]?.kg
+                            setLogSupersetKg(kg != null ? String(kg) : '')
+                            setLogSupersetReps(logReps)
+                            setSupersetQuery('')
+                          }}
+                          style={{ ...libRowBtnStyle, padding: '10px 12px', fontSize: 'var(--text-sm)' }}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
           {logHint && (
             <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-accent-dark)', marginTop: 6, minHeight: 18 }}>
               {logHint}
@@ -425,7 +1080,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
             <div style={{ marginTop: 10 }}>
               {setsForExercise(logTarget).map((s) => (
                 <div key={s.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0', borderTop: '1px solid var(--color-border)', fontSize: 'var(--text-sm)' }}>
-                  <span>{formatSet(s)}</span>
+                  <span>{formatSetFull(s)}</span>
                   <button onClick={() => handleDeleteSet(s.id)} style={clearBtnStyle} aria-label="Remove set">×</button>
                 </div>
               ))}
@@ -442,53 +1097,56 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
               {loggingPending ? 'Saving…' : 'Add sets'}
             </button>
           </div>
-        </Card>
-      )}
+        </>)}
+      </Modal>
 
-      {/* ── Exercise picker (slot tap) ── */}
-      {pickerOpen && pickerSlot !== null && (
-        <Card style={{ marginTop: 'var(--space-4)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 0 10px' }}>
-            <h3 style={{ margin: 0, fontSize: 'var(--text-base)', fontWeight: 700 }}>Choose exercise</h3>
-            <button onClick={() => setPickerOpen(false)} style={clearBtnStyle} aria-label="Close">×</button>
-          </div>
-          <input
-            type="search"
-            placeholder="Search…"
-            value={pickerQuery}
-            onChange={(e) => setPickerQuery(e.target.value)}
-            style={{ ...inputStyle, marginBottom: 8 }}
-            autoFocus
-          />
-          <div style={{ maxHeight: 300, overflowY: 'auto' }}>
-            {filteredPicker.map((name) => (
-              <button
-                key={name}
-                onClick={() => {
-                  placeExercise(pickerSlot, name)
-                  setPickerOpen(false)
-                }}
-                style={libRowBtnStyle}
-              >
-                {name}
-                {slots.includes(name) && (
-                  <span style={{ color: 'var(--color-accent-dark)', fontWeight: 700, fontSize: 'var(--text-xs)', marginLeft: 8 }}>
-                    in workout
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
-        </Card>
-      )}
+      {/* ── Exercise picker modal (empty slot tap) ── */}
+      <Modal open={pickerOpen && pickerSlot !== null} onClose={() => setPickerOpen(false)} title="Choose exercise">
+        <input
+          type="search"
+          placeholder="Search…"
+          value={pickerQuery}
+          onChange={(e) => setPickerQuery(e.target.value)}
+          style={{ ...inputStyle, marginBottom: 8 }}
+          autoFocus
+        />
+        <div style={{ maxHeight: 300, overflowY: 'auto' }}>
+          {pickerQuery.trim() && !allEx.some((n) => n.toLowerCase() === pickerQuery.trim().toLowerCase()) && (
+            <button
+              onClick={() => openNewExercise(pickerQuery.trim(), pickerSlot)}
+              style={{ ...libRowBtnStyle, color: 'var(--color-accent-dark)', fontWeight: 600 }}
+            >
+              + Create "{pickerQuery.trim()}"
+            </button>
+          )}
+          {filteredPicker.map((name) => (
+            <button
+              key={name}
+              onClick={() => {
+                if (pickerSlot !== null) placeExercise(pickerSlot, name)
+                setPickerOpen(false)
+              }}
+              style={libRowBtnStyle}
+            >
+              {name}
+              {slots.includes(name) && (
+                <span style={{ color: 'var(--color-accent-dark)', fontWeight: 700, fontSize: 'var(--text-xs)', marginLeft: 8 }}>
+                  in workout
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      </Modal>
 
       {/* ── Exercise library ── */}
       <Card style={{ marginTop: 'var(--space-4)' }}>
         <div style={{ padding: '10px 0 4px' }}>
           <h2 style={panelTitleStyle}>Exercises</h2>
           <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', marginTop: 2 }}>
-            Tap a name to log it, or add your own below.
+            Tap a name to log it.
           </p>
+          <button onClick={() => openNewExercise()} style={{ ...linkBtnStyle, marginTop: 6 }}>+ Add exercise</button>
         </div>
 
         <input
@@ -513,6 +1171,15 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
                   </span>
                 )}
               </button>
+              {customNames.has(name) && (
+                <button
+                  onClick={() => handleDeleteExercise(customEx.find((e) => e.name === name)!)}
+                  style={clearBtnStyle}
+                  aria-label={`Delete ${name}`}
+                >
+                  ×
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -633,6 +1300,19 @@ const doneChipStyle: React.CSSProperties = {
   background: 'var(--color-success-light)',
   color: 'var(--color-success)',
   border: '1px solid var(--color-success)',
+}
+
+const arrowBtnStyle: React.CSSProperties = {
+  border: '1px solid var(--color-border)',
+  background: 'var(--color-surface)',
+  color: 'var(--color-text-muted)',
+  borderRadius: 8,
+  fontSize: 11,
+  width: 28,
+  height: 28,
+  padding: 0,
+  cursor: 'pointer',
+  flexShrink: 0,
 }
 
 const clearBtnStyle: React.CSSProperties = {

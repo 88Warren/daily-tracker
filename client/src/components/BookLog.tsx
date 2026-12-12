@@ -65,12 +65,15 @@ export type BookLogState = ReturnType<typeof useBookLog>
 
 export function bookItems(b: BookLogState): CardItem[] {
   if (b.error) return [{ id: 'month:books_error', size: 'full', node: <ServerNotice /> }]
+  // The Month page shows this month's finished books only; History has the full lists
+  const thisMonth = format(new Date(), 'yyyy-MM')
   return (['Book', 'Audiobook'] as const).map((fmt) => ({
     id: fmt === 'Book' ? 'month:books' : 'month:audiobooks',
+    size: 'full',
     node: (
       <ListCard
         label={fmt === 'Book' ? 'Books' : 'Audiobooks'}
-        items={b.books.filter((x) => x.format === fmt)}
+        items={b.books.filter((x) => x.format === fmt && (x.finished_at ?? '').startsWith(thisMonth))}
         onAdd={() => b.openAdd(fmt)}
         onEdit={b.openEdit}
         onDelete={b.handleDelete}
@@ -98,7 +101,7 @@ function ListCard({ label, items, onAdd, onEdit, onDelete }: {
       <div style={{ height: LIST_HEIGHT, overflowY: 'auto' }}>
         {items.length === 0 ? (
           <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', margin: '4px 0' }}>
-            None logged yet
+            None logged this month
           </p>
         ) : (
           items.map((book) => (

@@ -1,10 +1,5 @@
 import api from './client'
-import type { MetricsLatestResponse, MetricsHistoryResponse, BodyMetric } from '../types'
-
-export async function getLatestMetrics(): Promise<MetricsLatestResponse> {
-  const res = await api.get<MetricsLatestResponse>('/metrics/latest')
-  return res.data
-}
+import type { MetricsHistoryResponse, BodyMetric } from '../types'
 
 export async function getMetricsHistory(start?: string, end?: string): Promise<MetricsHistoryResponse> {
   const res = await api.get<MetricsHistoryResponse>('/metrics/history', {

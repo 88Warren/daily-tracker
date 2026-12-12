@@ -127,4 +127,32 @@ describe('built-in roll-ups', () => {
     expect(get(after.body, 'books')).toBe(get(before.body, 'books') + 1)
     expect(get(after.body, 'audiobooks')).toBe(get(before.body, 'audiobooks') + 1)
   })
+
+  it('counts logged drinks in the yearly alcohol goal', async () => {
+    const get = (body: any) => body.goals.find((g: any) => g.goal_key === 'alcohol_units').current
+    const before = await request(app).get('/api/goals/yearly?year=2026')
+    const db = getDb()
+    db.prepare("INSERT INTO drink_entries (date, name, ml, abv, units) VALUES ('2026-03-05', 'TEST wine', 0, 0, 3.5)").run()
+    try {
+      const after = await request(app).get('/api/goals/yearly?year=2026')
+      expect(get(after.body)).toBeCloseTo(get(before.body) + 3.5, 1)
+    } finally {
+      db.prepare("DELETE FROM drink_entries WHERE name = 'TEST wine'").run()
+    }
+  })
 })
+
+describe('stopping a yearly goal of your own', () => {
+  it('records the year it stops being tracked, keeps the goal and its logs, and can be undone', async () => {
+    const goal = await createGoal({ period: 'year', label: 'Swims', unit: 'swims', target: 20 })
+    const stop = await request(app).put(`/api/custom-goals/${goal.id}`).send({ stopped_year: 2027 })
+    expect(stop.status).toBe(200)
+    expect(stop.body.stopped_year).toBe(2027)
+    const list = await request(app).get(`/api/custom-goals?date=${DATE}`)
+    expect(list.body.goals.find((g: any) => g.id === goal.id).stopped_year).toBe(2027)
+    expect((await request(app).put(`/api/custom-goals/${goal.id}`).send({ stopped_year: 'soon' })).status).toBe(400)
+    const back = await request(app).put(`/api/custom-goals/${goal.id}`).send({ stopped_year: null })
+    expect(back.body.stopped_year).toBeNull()
+  })
+})
+

@@ -2,15 +2,15 @@ import Database from 'better-sqlite3'
 import path from 'path'
 import fs from 'fs'
 
-const DB_DIR = process.env.DB_PATH || path.join(__dirname, '../../../data')
-const DB_FILE = path.join(DB_DIR, 'tracker.db')
 
 let db: Database.Database
 
 export function getDb(): Database.Database {
   if (!db) {
-    fs.mkdirSync(DB_DIR, { recursive: true })
-    db = new Database(DB_FILE)
+    // Read DB_PATH here, not at import time: dotenv.config() runs after imports are evaluated
+    const dbDir = process.env.DB_PATH || path.join(__dirname, '../../../data')
+    fs.mkdirSync(dbDir, { recursive: true })
+    db = new Database(path.join(dbDir, 'tracker.db'))
     db.pragma('journal_mode = WAL')
     db.pragma('foreign_keys = ON')
   }
@@ -199,11 +199,79 @@ export function initDb(): void {
     );
   `)
 
+
   // Migrate: add author column to books if it doesn't exist
   try { db.exec(`ALTER TABLE books ADD COLUMN author TEXT`) } catch { /* already exists */ }
-
   // Migrate: add grams_qty column to food_entries if it doesn't exist
   try { db.exec(`ALTER TABLE food_entries ADD COLUMN grams_qty REAL`) } catch { /* already exists */ }
+  // Rows created by file imports carry a source so a re-import replaces them instead of duplicating
+  // A yearly goal of your own can be stopped from a given year on; its logs are kept
+  try { db.exec(`ALTER TABLE custom_goals ADD COLUMN stopped_year INTEGER`) } catch { /* already exists */ }
+  try { db.exec(`ALTER TABLE activity_entries ADD COLUMN source TEXT`) } catch { /* already exists */ }
+  try { db.exec(`ALTER TABLE drink_entries ADD COLUMN source TEXT`) } catch { /* already exists */ }
+  try { db.exec(`ALTER TABLE workout_sets ADD COLUMN superset_with TEXT`) } catch { /* already exists */ }
+  try { db.exec(`ALTER TABLE workout_sets ADD COLUMN source TEXT`) } catch { /* already exists */ }
+  try { db.exec(`ALTER TABLE workout_sets ADD COLUMN single_leg INTEGER NOT NULL DEFAULT 0`) } catch { /* already exists */ }
+  try { db.exec(`ALTER TABLE workout_sets ADD COLUMN superset_kg REAL`) } catch { /* already exists */ }
+  try { db.exec(`ALTER TABLE workout_sets ADD COLUMN superset_reps INTEGER`) } catch { /* already exists */ }
+  db.exec(`
+    -- User-created exercises with their default sets/reps/starting weight
+    CREATE TABLE IF NOT EXISTS custom_exercises (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      sets        INTEGER NOT NULL DEFAULT 3,
+      reps        INTEGER NOT NULL DEFAULT 10,
+      kg          REAL,
+      created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `)
+  db.exec(`
+    -- Training programmes: a named list of days, each with exercise slots (days stored as JSON)
+    CREATE TABLE IF NOT EXISTS workout_programmes (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      name        TEXT NOT NULL,
+      days        TEXT NOT NULL DEFAULT '[]',
+      active      INTEGER NOT NULL DEFAULT 0,
+      created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `)
+  db.exec(`
+    -- Per-day workout notes and saved (confirmed) state, like food_days
+    CREATE TABLE IF NOT EXISTS workout_days (
+      date          TEXT PRIMARY KEY,
+      note          TEXT,
+      confirmed_at  TEXT
+    );
+  `)
+
+  // Food library: remembered values used to pre-fill a food on any day.
+  // Separate from food_entries so editing it never changes a logged day.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS food_library (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      grams_qty   REAL,
+      kcal        REAL NOT NULL DEFAULT 0,
+      protein_g   REAL NOT NULL DEFAULT 0,
+      updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    -- Days the user has confirmed (saved) on the Food page
+    CREATE TABLE IF NOT EXISTS food_days (
+      date          TEXT PRIMARY KEY,
+      confirmed_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `)
+
+  // Seed the library once from existing entries (latest entry per name wins)
+  const libraryCount = (db.prepare('SELECT COUNT(*) AS n FROM food_library').get() as { n: number }).n
+  if (libraryCount === 0) {
+    db.exec(`
+      INSERT OR IGNORE INTO food_library (name, grams_qty, kcal, protein_g)
+      SELECT name, grams_qty, kcal, protein_g FROM food_entries
+      WHERE id IN (SELECT MAX(id) FROM food_entries GROUP BY name COLLATE NOCASE)
+    `)
+  }
 
   seedDefaultTargets(db)
   console.log('Database initialised')

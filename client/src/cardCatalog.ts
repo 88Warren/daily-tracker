@@ -2,7 +2,7 @@
  * Every built-in card that can be moved or hidden, grouped by the Settings card
  * it is switched on and off from. Your own goals use ids like "custom:4".
  */
-export type CatalogGroup = 'day' | 'week' | 'month' | 'year'
+export type CatalogGroup = 'day' | 'week' | 'month'
 
 export interface CatalogCard {
   id: string
@@ -37,13 +37,6 @@ export const BUILT_IN_CARDS: CatalogCard[] = [
   { id: 'month:books',         label: 'Books',             group: 'month' },
   { id: 'month:audiobooks',    label: 'Audiobooks',        group: 'month' },
 
-  // Year
-  { id: 'year:alcohol_units',   label: 'Alcohol units',    group: 'year' },
-  { id: 'year:running_miles',   label: 'Running',          group: 'year' },
-  { id: 'year:tourist_parkrun', label: 'Tourist parkruns', group: 'year' },
-  { id: 'year:trelai_parkrun',  label: 'Trelai parkruns',  group: 'year' },
-  { id: 'year:audiobooks',      label: 'Audiobooks',       group: 'year' },
-  { id: 'year:books',           label: 'Books',            group: 'year' },
 ]
 
 export const cardsFor = (group: CatalogGroup) => BUILT_IN_CARDS.filter((c) => c.group === group)

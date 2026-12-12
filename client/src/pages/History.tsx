@@ -4,14 +4,24 @@ import {
   XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer,
 } from 'recharts'
-import { format, startOfMonth, endOfMonth, startOfYear, endOfYear, addMonths, addYears, subMonths, subYears } from 'date-fns'
+import {
+  format, startOfMonth, endOfMonth, startOfQuarter, endOfQuarter, startOfYear, endOfYear,
+  addMonths, addQuarters, addYears, addDays, subMonths, subQuarters, subYears,
+  differenceInCalendarDays, getQuarter,
+} from 'date-fns'
 import { Card } from '../components/Card'
 import { PastData } from '../components/PastData'
 import { getTrends } from '../api/trends'
-import { getYearlyGoals } from '../api/goals'
-import type { TrendsResponse, TrendPoint, LiftPoint, YearlyGoal } from '../types'
+import { getYearlyGoals, getParkruns } from '../api/goals'
+import { getWorkoutDays } from '../api/workouts'
+import { getBooks } from '../api/books'
+import { getCustomGoals } from '../api/customGoals'
+import type { TrendsResponse, TrendPoint, LiftPoint, YearlyGoal, WorkoutDay, WorkoutSet, ParkrunEntry, Book } from '../types'
 
-type RangeMode = 'month' | 'year'
+type RangeMode = 'month' | 'quarter' | 'year'
+
+// Distances are stored in km and shown in miles
+const KM_PER_MILE = 1.609344
 
 function getRangeBounds(mode: RangeMode, ref: Date): { start: string; end: string; label: string } {
   if (mode === 'month') {
@@ -19,6 +29,13 @@ function getRangeBounds(mode: RangeMode, ref: Date): { start: string; end: strin
       start: format(startOfMonth(ref), 'yyyy-MM-dd'),
       end:   format(endOfMonth(ref),   'yyyy-MM-dd'),
       label: format(ref, 'MMMM yyyy'),
+    }
+  }
+  if (mode === 'quarter') {
+    return {
+      start: format(startOfQuarter(ref), 'yyyy-MM-dd'),
+      end:   format(endOfQuarter(ref),   'yyyy-MM-dd'),
+      label: `Q${getQuarter(ref)} ${format(ref, 'yyyy')} (${format(startOfQuarter(ref), 'MMM')} to ${format(endOfQuarter(ref), 'MMM')})`,
     }
   }
   return {
@@ -31,10 +48,21 @@ function getRangeBounds(mode: RangeMode, ref: Date): { start: string; end: strin
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export function History() {
-  const [mode, setMode]       = useState<RangeMode>('month')
+  return <HistoryView />
+}
+
+/**
+ * The History page. With `fixedMode` it becomes a single-period view (the Year dashboard uses
+ * fixedMode="year"): no period selector or past-data import, and `header` is shown at the top.
+ */
+export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; header?: React.ReactNode }) {
+  const [mode, setMode]       = useState<RangeMode>(fixedMode ?? 'month')
   const [ref, setRef]         = useState(new Date())
   const [data, setData]       = useState<TrendsResponse | null>(null)
   const [yearly, setYearly]   = useState<YearlyGoal[]>([])
+  const [workoutDays, setWorkoutDays] = useState<WorkoutDay[]>([])
+  const [parkruns, setParkruns] = useState<ParkrunEntry[]>([])
+  const [books, setBooks] = useState<Book[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError]     = useState(false)
   const [liftEx, setLiftEx]   = useState('')
@@ -43,18 +71,35 @@ export function History() {
   const { start, end, label } = getRangeBounds(mode, ref)
   const isAtPresent = mode === 'month'
     ? ref >= startOfMonth(new Date())
-    : ref.getFullYear() >= new Date().getFullYear()
+    : mode === 'quarter'
+      ? ref >= startOfQuarter(new Date())
+      : ref.getFullYear() >= new Date().getFullYear()
 
   const load = useCallback(async () => {
     setLoading(true)
     setError(false)
     try {
-      const [trends, goals] = await Promise.all([
+      const [trends, goals, wDays, pRuns, bookList] = await Promise.all([
         getTrends(start, end),
-        getYearlyGoals(new Date().getFullYear()),
+        getYearlyGoals(ref.getFullYear(), { start, end }),
+        getWorkoutDays(start, end).catch(() => ({ days: [] as WorkoutDay[] })),
+        getParkruns({ start, end }).catch(() => ({ parkruns: [] as ParkrunEntry[] })),
+        getBooks().catch(() => ({ books: [] as Book[] })),
       ])
       setData(trends)
-      setYearly(goals.goals)
+      setWorkoutDays(wDays.days)
+      setParkruns(pRuns.parkruns)
+      setBooks(bookList.books.filter((b) => b.status === 'Finished'))
+      let list = goals.goals
+      if (mode === 'year' && ref.getFullYear() === new Date().getFullYear()) {
+        const custom = await getCustomGoals().catch(() => null)
+        const mine = (custom?.goals ?? []).filter((g) => g.period === 'year' && (g.stopped_year == null || ref.getFullYear() < g.stopped_year)).map((g) => ({
+          id: g.id, year: ref.getFullYear(), goal_key: `custom_${g.id}`, target: g.target, direction: g.direction,
+          label: g.label, unit: g.unit, q1: g.q1, q2: g.q2, q3: g.q3, q4: g.q4, current: g.current,
+        }) as YearlyGoal)
+        list = [...list, ...mine]
+      }
+      setYearly(list)
       if (!liftEx && trends.lift_exercises.length) setLiftEx(trends.lift_exercises[0])
     } catch {
       setError(true)
@@ -67,7 +112,8 @@ export function History() {
 
   function navigate(dir: -1 | 1) {
     setRef((r) => mode === 'month' ? (dir === 1 ? addMonths(r, 1) : subMonths(r, 1))
-                                   : (dir === 1 ? addYears(r, 1)  : subYears(r, 1)))
+                : mode === 'quarter' ? (dir === 1 ? addQuarters(r, 1) : subQuarters(r, 1))
+                : (dir === 1 ? addYears(r, 1) : subYears(r, 1)))
   }
 
   // Bucket daily points into weeks or months for bar charts
@@ -81,6 +127,18 @@ export function History() {
       })
       return days
     }
+    if (mode === 'quarter') {
+      // quarter -> one bar per week, labelled where a new month starts
+      const qs = startOfQuarter(ref)
+      const weeks = Math.ceil((differenceInCalendarDays(endOfQuarter(ref), qs) + 1) / 7)
+      return Array.from({ length: weeks }, (_, i) => {
+        const ws = addDays(qs, i * 7)
+        const from = format(ws, 'yyyy-MM-dd')
+        const to = format(addDays(ws, 6), 'yyyy-MM-dd')
+        const total = points.filter((p) => p.date >= from && p.date <= to).reduce((s, p) => s + p.value, 0)
+        return { label: ws.getDate() <= 7 ? format(ws, 'MMM') : '', value: total }
+      })
+    }
     // year → bucket by month
     return Array.from({ length: 12 }, (_, i) => {
       const monthStr = format(new Date(ref.getFullYear(), i, 1), 'yyyy-MM')
@@ -93,7 +151,7 @@ export function History() {
 
   // For line charts — format date label
   function fmtDate(d: string) {
-    return format(new Date(d + 'T12:00'), mode === 'month' ? 'd MMM' : 'MMM yy')
+    return format(new Date(d + 'T12:00'), mode === 'year' ? 'MMM yy' : 'd MMM')
   }
 
   const liftPoints: Array<{ date: string; value: number; reps: number }> =
@@ -108,11 +166,13 @@ export function History() {
 
   return (
     <main style={layoutStyle}>
+      {header}
       {/* ── Period selector ── */}
+      {!fixedMode && (
       <Card>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 0 4px' }}>
           <div style={chipRowStyle}>
-            {(['month', 'year'] as RangeMode[]).map((m) => (
+            {(['month', 'quarter', 'year'] as RangeMode[]).map((m) => (
               <button key={m} onClick={() => { setMode(m); setRef(new Date()) }}
                 style={m === mode ? selectedChipStyle : chipStyle}>
                 {m.charAt(0).toUpperCase() + m.slice(1)}
@@ -126,14 +186,60 @@ export function History() {
         </div>
         <div style={{ fontSize: 'var(--text-xl)', fontWeight: 700, paddingBottom: 6 }}>{label}</div>
       </Card>
-
+      )}
       {loading ? (
         <SkeletonCards />
       ) : error ? (
         <ErrorMsg />
       ) : data ? (
         <>
+          {/* ── Yearly goals ── */}
+          {yearly.length > 0 && (
+            <Card>
+              <PanelHeader title={mode === 'year' ? `${ref.getFullYear()} Goals` : mode === 'quarter' ? `Goals, Q${getQuarter(ref)} ${ref.getFullYear()}` : `Goals, ${label}`} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)', paddingTop: 'var(--space-2)' }}>
+                {yearly.map((g) => {
+                  // Year: the year target. Quarter: that quarter's share of it. Month: no target, just the amount.
+                  const target = targetFor(g, mode, getQuarter(ref))
+                  if (target === null) {
+                    return (
+                      <div key={g.goal_key} style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>{g.label}</span>
+                        <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)' }}>{g.current} {g.unit}</span>
+                      </div>
+                    )
+                  }
+                  const pct = Math.min(g.current / target, 1)
+                  // Brand grey while working towards the goal, brand gold once it is reached.
+                  // Stay-under goals (alcohol) stay grey, and turn to the warning colour if the limit is passed.
+                  const barColor = g.direction === 'above'
+                    ? (g.current >= target ? 'var(--color-accent)' : 'var(--color-text-muted)')
+                    : (g.current > target ? 'var(--color-warning)' : 'var(--color-text-muted)')
+                  return (
+                    <div key={g.goal_key}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                        <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>{g.label}</span>
+                        <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)' }}>
+                          {g.current} / {target} {g.unit}
+                        </span>
+                      </div>
+                      <div style={{ height: 8, borderRadius: 4, backgroundColor: 'var(--color-border)', overflow: 'hidden' }}>
+                        <div style={{
+                          height: '100%',
+                          width: `${pct * 100}%`,
+                          backgroundColor: barColor,
+                          borderRadius: 4,
+                          transition: 'width var(--transition-base)',
+                        }} />
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </Card>
+          )}
       {/* ── Add past data ── */}
+          {!fixedMode && (
           <div>
             <button
               onClick={() => setPastOpen((o) => !o)}
@@ -147,27 +253,20 @@ export function History() {
               </div>
             )}
           </div>
+          )}
 
-          {/* ── Summary ── */}
+          {/* ── Saved workouts ── */}
           <Card>
-            <PanelHeader title="Summary" />
-            <div style={summaryGridStyle}>
-              {[
-                { value: data.summary.workout_days,                                   label: 'workout days' },
-                { value: data.summary.total_km.toFixed(1),                            label: 'km walked or run' },
-                { value: data.summary.total_units.toFixed(1),                         label: 'alcohol units' },
-                { value: data.summary.drink_free_days,                                label: 'drink-free days' },
-                { value: data.summary.avg_protein != null ? Math.round(data.summary.avg_protein) : '–', label: 'avg protein (g)' },
-                { value: data.summary.avg_calories != null ? Math.round(data.summary.avg_calories) : '–', label: 'avg calories' },
-              ].map((s) => (
-                <div key={s.label}>
-                  <b style={{ display: 'block', fontSize: 'var(--text-2xl)', fontWeight: 700, fontVariantNumeric: 'tabular-nums', lineHeight: 1.1 }}>
-                    {s.value}
-                  </b>
-                  <span style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-xs)' }}>{s.label}</span>
-                </div>
-              ))}
-            </div>
+            <PanelHeader title="Workouts" />
+            {workoutDays.length === 0 ? (
+              <EmptyMsg msg="No saved workouts in this period." />
+            ) : (
+              <div style={{ maxHeight: 360, overflowY: 'auto' }}>
+                {workoutDays.map((d) => (
+                  <WorkoutDayRow key={d.date} day={d} />
+                ))}
+              </div>
+            )}
           </Card>
 
           {/* ── Weight ── */}
@@ -240,45 +339,19 @@ export function History() {
 
           {/* ── Distance ── */}
           <Card>
-            <PanelHeader title="Distance walked or run (km)" />
+            <PanelHeader title="Distance walked or run (miles)" />
             <BarChartPanel
-              buckets={bucketPoints(data.distance_daily)}
+              buckets={bucketPoints(data.distance_daily.map((p) => ({ ...p, value: p.value / KM_PER_MILE })))}
               color="var(--color-accent)"
               emptyMsg="No activities logged in this period."
             />
           </Card>
 
-          {/* ── Yearly goals ── */}
-          {yearly.length > 0 && (
-            <Card>
-              <PanelHeader title={`${new Date().getFullYear()} Goals`} />
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)', paddingTop: 'var(--space-2)' }}>
-                {yearly.map((g) => {
-                  const pct = Math.min(g.current / g.target, 1)
-                  const done = g.direction === 'above' ? g.current >= g.target : g.current <= g.target
-                  return (
-                    <div key={g.goal_key}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                        <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>{g.label}</span>
-                        <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)' }}>
-                          {g.current} / {g.target} {g.unit}
-                        </span>
-                      </div>
-                      <div style={{ height: 8, borderRadius: 4, backgroundColor: 'var(--color-border)', overflow: 'hidden' }}>
-                        <div style={{
-                          height: '100%',
-                          width: `${pct * 100}%`,
-                          backgroundColor: done ? 'var(--color-success)' : 'var(--color-accent)',
-                          borderRadius: 4,
-                          transition: 'width var(--transition-base)',
-                        }} />
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            </Card>
-          )}
+          {/* ── Parkruns in the period being viewed ── */}
+          {parkruns.length > 0 && <ParkrunCard title={`Parkruns, ${label}`} runs={parkruns} />}
+          {/* ── Books and audiobooks finished in the period ── */}
+          <BookListCard title={`Books, ${label}`} books={books} kind="Book" start={start} end={end} />
+          <BookListCard title={`Audiobooks, ${label}`} books={books} kind="Audiobook" start={start} end={end} />
         </>
       ) : null}
     </main>
@@ -388,9 +461,122 @@ function BarChartPanel({ buckets, color, emptyMsg }: BarChartPanelProps) {
   )
 }
 
+/** The target to measure against for the period, or null when none applies (a single month). */
+function targetFor(g: YearlyGoal, mode: RangeMode, quarter: number): number | null {
+  if (mode === 'year') return g.target
+  if (mode === 'month') return null
+  // q1..q4 are running totals, so a quarter's own share is the step from the one before
+  const qs = [g.q1, g.q2, g.q3, g.q4]
+  const cur = qs[quarter - 1]
+  if (cur === null || cur === undefined) return Math.round((g.target / 4) * 10) / 10
+  const prev = quarter > 1 ? qs[quarter - 2] ?? 0 : 0
+  return Math.round((cur - prev) * 10) / 10
+}
+
+function BookListCard({ title, books, kind, start, end }: {
+  title: string
+  books: Book[]
+  kind: 'Book' | 'Audiobook'
+  start: string
+  end: string
+}) {
+  const list = books
+    .filter((b) => b.format === kind && b.finished_at && b.finished_at >= start && b.finished_at <= end)
+    .sort((a, b) => (b.finished_at ?? '').localeCompare(a.finished_at ?? '') || a.title.localeCompare(b.title))
+  if (list.length === 0) return null
+  return (
+    <Card>
+      <PanelHeader title={`${title} (${list.length})`} />
+      <div style={{ maxHeight: 360, overflowY: 'auto' }}>
+        {list.map((b) => (
+          <div key={b.id} style={{ borderTop: '1px solid var(--color-border)', padding: '8px 0', fontSize: 'var(--text-sm)' }}>
+            <div style={{ fontWeight: 600 }}>{b.title}</div>
+            <div style={{ color: 'var(--color-text-muted)', marginTop: 1 }}>
+              {[b.author, b.finished_at ? format(new Date(b.finished_at + 'T12:00'), 'd MMM yyyy') : null].filter(Boolean).join(' · ')}
+            </div>
+          </div>
+        ))}
+      </div>
+    </Card>
+  )
+}
+
+function timeToSeconds(t: string): number {
+  const p = t.split(':').map(Number)
+  return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1]
+}
+
+function ParkrunCard({ title, runs }: { title: string; runs: ParkrunEntry[] }) {
+  const trelai = runs.filter((r) => r.kind === 'trelai').length
+  const tourist = runs.length - trelai
+  const timed = runs.filter((r) => r.time)
+  const best = timed.reduce<ParkrunEntry | null>(
+    (b, r) => (!b || timeToSeconds(r.time!) < timeToSeconds(b.time!) ? r : b),
+    null,
+  )
+  return (
+    <Card>
+      <PanelHeader title={title} />
+      <p style={{ margin: '0 0 8px', fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>
+        {runs.length} {runs.length === 1 ? 'parkrun' : 'parkruns'}: {trelai} at Trelai, {tourist} tourist
+        {best ? `. Fastest ${best.time} at ${best.event}` : ''}
+      </p>
+      <div style={{ maxHeight: 320, overflowY: 'auto' }}>
+        {runs.map((r, i) => (
+          <div
+            key={i}
+            style={{ display: 'flex', justifyContent: 'space-between', gap: 8, borderTop: '1px solid var(--color-border)', padding: '8px 0', fontSize: 'var(--text-sm)' }}
+          >
+            <span>
+              <span style={{ color: 'var(--color-text-muted)' }}>{format(new Date(r.date + 'T12:00'), 'd MMM')}</span>{' '}
+              {r.event ?? (r.kind === 'trelai' ? 'Trelai Park' : 'Tourist parkrun')}
+              {r.kind === 'tourist' && <span style={{ color: 'var(--color-accent-dark)', fontWeight: 600 }}> · tourist</span>}
+            </span>
+            <span style={{ fontVariantNumeric: 'tabular-nums' }}>{r.time ?? ''}</span>
+          </div>
+        ))}
+      </div>
+    </Card>
+  )
+}
+
+function WorkoutDayRow({ day }: { day: WorkoutDay }) {
+  const byExercise = new Map<string, WorkoutSet[]>()
+  day.sets.forEach((s) => {
+    byExercise.set(s.exercise, [...(byExercise.get(s.exercise) ?? []), s])
+  })
+  return (
+    <div style={{ borderTop: '1px solid var(--color-border)', padding: '10px 0', fontSize: 'var(--text-sm)' }}>
+      <div style={{ fontWeight: 600, marginBottom: 4 }}>{format(new Date(day.date + 'T12:00'), 'EEE d MMM')}</div>
+      {day.sets.length === 0 && <div style={{ color: 'var(--color-text-muted)' }}>No sets logged</div>}
+      {Array.from(byExercise.entries()).map(([name, list]) => {
+        const partners = new Map<string, WorkoutSet[]>()
+        list.forEach((s) => {
+          if (s.superset_with) partners.set(s.superset_with, [...(partners.get(s.superset_with) ?? []), s])
+        })
+        return (
+          <div key={name} style={{ color: 'var(--color-text-muted)', marginBottom: 2 }}>
+            <span style={{ color: 'var(--color-text-primary)' }}>{name}</span>
+            {': '}
+            {list.map((s) => `${s.kg != null ? s.kg + ' kg' : 'BW'} × ${s.reps}${s.single_leg ? ' (single leg)' : ''}`).join(', ')}
+            {Array.from(partners.entries()).map(([partner, ps]) => (
+              <div key={partner} style={{ paddingLeft: 12 }}>
+                superset {partner}: {ps.map((s) => `${s.superset_kg != null ? s.superset_kg + ' kg' : 'BW'} × ${s.superset_reps ?? s.reps}`).join(', ')}
+              </div>
+            ))}
+          </div>
+        )
+      })}
+      {day.note && <div style={{ marginTop: 4, fontStyle: 'italic' }}>{day.note}</div>}
+    </div>
+  )
+}
+
 // ── Styles ─────────────────────────────────────────────────────────────────────
 
 const layoutStyle: React.CSSProperties = {
+  width: '100%',
+  boxSizing: 'border-box',
   maxWidth: 520,
   margin: '0 auto',
   padding: '16px 16px 24px',
@@ -399,12 +585,6 @@ const layoutStyle: React.CSSProperties = {
   gap: 'var(--space-4)',
 }
 
-const summaryGridStyle: React.CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: '1fr 1fr 1fr',
-  gap: '16px 10px',
-  padding: '10px 0 4px',
-}
 
 const chipRowStyle: React.CSSProperties = {
   display: 'flex',

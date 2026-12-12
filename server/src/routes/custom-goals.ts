@@ -89,6 +89,13 @@ function validate(body: Record<string, unknown>, partial: boolean): { error?: st
     fields.display = body.display as string
   }
   if ('rollup' in body) fields.rollup = body.rollup ? 1 : 0
+  if ('stopped_year' in body) {
+    const y = body.stopped_year
+    if (y !== null && !(typeof y === 'number' && Number.isInteger(y) && y >= 2000 && y <= 2100)) {
+      return fail('stopped_year must be a year or null')
+    }
+    fields.stopped_year = y as number | null
+  }
   for (const q of QUARTERS) {
     if (q in body) {
       if (body[q] === null) fields[q] = null

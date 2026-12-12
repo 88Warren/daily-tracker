@@ -2,15 +2,16 @@ import React, { useEffect, useState } from 'react'
 import { Card } from './Card'
 import { ServerNotice } from './CardGrid'
 import type { CardItem } from './CardGrid'
-import { getLatestMetrics, getMetricsHistory, logMetric } from '../api/metrics'
+import { getMetricsHistory, logMetric } from '../api/metrics'
 import { btnGold, cardTitle } from '../styles/buttons'
-import { format, parseISO } from 'date-fns'
+import { format, parseISO, startOfMonth, endOfMonth } from 'date-fns'
 import type { BodyMetric } from '../types'
 import {
   LineChart, Line, XAxis, YAxis, Tooltip,
   ResponsiveContainer, CartesianGrid,
 } from 'recharts'
 
+/** The Month page shows this month's readings only. The full history is on the History page. */
 export function useBodyMetrics() {
   const [latest, setLatest]     = useState<BodyMetric | null>(null)
   const [latestBF, setLatestBF] = useState<BodyMetric | null>(null)
@@ -18,15 +19,18 @@ export function useBodyMetrics() {
   const [loading, setLoading]   = useState(true)
   const [error, setError]       = useState(false)
 
-  const refresh = () =>
-    Promise.all([getLatestMetrics(), getMetricsHistory()])
-      .then(([lat, hist]) => {
-        setLatest(lat.latest)
-        setLatestBF(lat.latest_body_fat)
-        setHistory(hist.metrics)
+  const refresh = () => {
+    const now = new Date()
+    return getMetricsHistory(format(startOfMonth(now), 'yyyy-MM-dd'), format(endOfMonth(now), 'yyyy-MM-dd'))
+      .then((hist) => {
+        const rows = [...hist.metrics].sort((a, b) => a.date.localeCompare(b.date))
+        setHistory(rows)
+        setLatest([...rows].reverse().find((r) => r.weight_kg != null) ?? null)
+        setLatestBF([...rows].reverse().find((r) => r.body_fat_pct != null) ?? null)
       })
       .catch(() => setError(true))
       .finally(() => setLoading(false))
+  }
 
   useEffect(() => { refresh() }, [])
 
@@ -137,7 +141,7 @@ function MetricCard({ label, unit, latestValue, latestDate, placeholder, onSave 
           )}
         </div>
         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginTop: 4 }}>
-          {latestDate ? format(parseISO(latestDate), 'd MMM yyyy') : 'Not logged yet'}
+          {latestDate ? format(parseISO(latestDate), 'd MMM yyyy') : 'Not logged this month'}
         </div>
       </div>
 

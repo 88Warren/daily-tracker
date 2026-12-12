@@ -1,0 +1,194 @@
+import { Router, Request, Response } from 'express'
+import { getDb } from '../db/database'
+import { createZip, toCsv, ZipFile } from '../utils/zip'
+import { parseParkrunNote } from '../utils/parkrunNote'
+
+const router = Router()
+
+const KM_PER_MILE = 1.609344
+const round = (n: number, dp = 3) => Math.round(n * 10 ** dp) / 10 ** dp
+
+type Row = Record<string, unknown>
+
+// Habits that get their own file; anything else lands in other_habits.csv
+const HABIT_FILES = ['water_ml', 'pressups', 'weights_session', 'drink_free']
+
+export function buildExportFiles(): ZipFile[] {
+  const db = getDb()
+  const all = (sql: string, ...args: unknown[]) => db.prepare(sql).all(...args) as Row[]
+  const files: ZipFile[] = []
+  const add = (name: string, headers: string[], rows: Array<Array<string | number | null | undefined>>) =>
+    files.push({ name, data: toCsv(headers, rows) })
+
+  // ── Alcohol ──
+  add(
+    'alcohol_drinks.csv',
+    ['date', 'drink', 'units', 'ml', 'abv', 'source'],
+    all('SELECT * FROM drink_entries ORDER BY date, id').map((r) => [r.date, r.name, r.units, r.ml, r.abv, r.source] as never),
+  )
+  add(
+    'alcohol_drink_free_days.csv',
+    ['date'],
+    all("SELECT date FROM habit_logs WHERE habit_key = 'drink_free' AND value = 1 ORDER BY date").map((r) => [r.date] as never),
+  )
+
+  // ── Running and walking (distance in miles; km kept for reference) ──
+  add(
+    'running_walking.csv',
+    ['date', 'type', 'miles', 'km', 'minutes', 'source'],
+    all('SELECT * FROM activity_entries ORDER BY date, id').map(
+      (r) => [r.date, r.type, round((r.km as number) / KM_PER_MILE), r.km, r.minutes, r.source] as never,
+    ),
+  )
+
+  // ── Parkruns (a yearly goal) ──
+  add(
+    'parkruns.csv',
+    ['date', 'type', 'event', 'time'],
+    all("SELECT date, goal_key, note FROM goal_entries WHERE goal_key IN ('trelai_parkrun','tourist_parkrun') AND value > 0 ORDER BY date, id").map((r) => {
+      const p = parseParkrunNote(r.note as string | null)
+      return [r.date, r.goal_key === 'trelai_parkrun' ? 'Trelai' : 'Tourist', p.event, p.time] as never
+    }),
+  )
+
+  // ── Weights ──
+  add(
+    'weights_sessions.csv',
+    ['date'],
+    all("SELECT date FROM habit_logs WHERE habit_key = 'weights_session' AND value = 1 ORDER BY date").map((r) => [r.date] as never),
+  )
+  add(
+    'workout_sets.csv',
+    ['date', 'exercise', 'kg', 'reps', 'single_leg', 'superset_with', 'superset_kg', 'superset_reps', 'source'],
+    all('SELECT * FROM workout_sets ORDER BY date, id').map(
+      (r) => [r.date, r.exercise, r.kg, r.reps, r.single_leg ? 'yes' : 'no', r.superset_with, r.superset_kg, r.superset_reps, r.source] as never,
+    ),
+  )
+  add(
+    'workout_days.csv',
+    ['date', 'note', 'saved_at'],
+    all('SELECT * FROM workout_days ORDER BY date').map((r) => [r.date, r.note, r.confirmed_at] as never),
+  )
+  const programmeRows: Array<Array<string | number | null>> = []
+  for (const p of all('SELECT * FROM workout_programmes ORDER BY id')) {
+    let days: Array<{ name: string; exercises: string[] }> = []
+    try { days = JSON.parse(p.days as string) } catch { /* leave empty */ }
+    days.forEach((d, di) =>
+      d.exercises.forEach((ex, si) => {
+        if (ex) programmeRows.push([p.name as string, p.active ? 'yes' : 'no', di + 1, d.name, si + 1, ex])
+      }),
+    )
+  }
+  add('workout_programmes.csv', ['programme', 'in_use', 'day_number', 'day_name', 'slot', 'exercise'], programmeRows as never)
+  add(
+    'custom_exercises.csv',
+    ['name', 'sets', 'reps', 'kg'],
+    all('SELECT * FROM custom_exercises ORDER BY name').map((r) => [r.name, r.sets, r.reps, r.kg] as never),
+  )
+
+  // ── Food ──
+  add(
+    'food_entries.csv',
+    ['date', 'name', 'grams', 'kcal', 'protein_g'],
+    all('SELECT * FROM food_entries ORDER BY date, id').map((r) => [r.date, r.name, r.grams_qty, r.kcal, r.protein_g] as never),
+  )
+  add('food_saved_days.csv', ['date', 'saved_at'], all('SELECT * FROM food_days ORDER BY date').map((r) => [r.date, r.confirmed_at] as never))
+  add(
+    'food_library.csv',
+    ['name', 'grams', 'kcal', 'protein_g'],
+    all('SELECT * FROM food_library ORDER BY name').map((r) => [r.name, r.grams_qty, r.kcal, r.protein_g] as never),
+  )
+
+  // ── Daily habits ──
+  add('water.csv', ['date', 'ml'], all("SELECT date, value FROM habit_logs WHERE habit_key = 'water_ml' ORDER BY date").map((r) => [r.date, r.value] as never))
+  add('pressups.csv', ['date', 'count'], all("SELECT date, value FROM habit_logs WHERE habit_key = 'pressups' ORDER BY date").map((r) => [r.date, r.value] as never))
+  const placeholders = HABIT_FILES.map(() => '?').join(',')
+  add(
+    'other_habits.csv',
+    ['date', 'habit', 'value', 'note'],
+    all(`SELECT * FROM habit_logs WHERE habit_key NOT IN (${placeholders}) ORDER BY date, habit_key`, ...HABIT_FILES).map(
+      (r) => [r.date, r.habit_key, r.value, r.note] as never,
+    ),
+  )
+
+  // ── Body ──
+  add(
+    'body_metrics.csv',
+    ['date', 'weight_kg', 'body_fat_pct'],
+    all('SELECT * FROM body_metrics ORDER BY date').map((r) => [r.date, r.weight_kg, r.body_fat_pct] as never),
+  )
+
+  // ── Books ──
+  add(
+    'books.csv',
+    ['title', 'author', 'format', 'status', 'started_at', 'finished_at'],
+    all('SELECT * FROM books ORDER BY COALESCE(finished_at, started_at, created_at), id').map(
+      (r) => [r.title, r.author, r.format, r.status, r.started_at, r.finished_at] as never,
+    ),
+  )
+
+  // ── Goals: targets, other yearly entries, custom goals ──
+  add(
+    'yearly_goal_targets.csv',
+    ['year', 'goal', 'label', 'target', 'unit', 'direction', 'q1', 'q2', 'q3', 'q4'],
+    all('SELECT * FROM goal_targets ORDER BY year, goal_key').map(
+      (r) => [r.year, r.goal_key, r.label, r.target, r.unit, r.direction, r.q1, r.q2, r.q3, r.q4] as never,
+    ),
+  )
+  add(
+    'weekly_goal_targets.csv',
+    ['year', 'goal', 'label', 'target', 'unit'],
+    all('SELECT * FROM weekly_goal_targets ORDER BY year, goal_key').map((r) => [r.year, r.goal_key, r.label, r.target, r.unit] as never),
+  )
+  add(
+    'yearly_goal_entries.csv',
+    ['date', 'year', 'goal', 'value', 'note'],
+    all("SELECT * FROM goal_entries WHERE goal_key NOT IN ('trelai_parkrun','tourist_parkrun') ORDER BY date, id").map(
+      (r) => [r.date, r.year, r.goal_key, r.value, r.note] as never,
+    ),
+  )
+  add(
+    'custom_goals.csv',
+    ['id', 'period', 'label', 'unit', 'target', 'input_type', 'direction', 'q1', 'q2', 'q3', 'q4', 'stopped_year'],
+    all('SELECT * FROM custom_goals ORDER BY period, sort_order, id').map(
+      (r) => [r.id, r.period, r.label, r.unit, r.target, r.input_type, r.direction, r.q1, r.q2, r.q3, r.q4, r.stopped_year] as never,
+    ),
+  )
+  add(
+    'custom_goal_logs.csv',
+    ['date', 'goal', 'period', 'value'],
+    all('SELECT l.date, g.label, g.period, l.value FROM custom_goal_logs l JOIN custom_goals g ON g.id = l.goal_id ORDER BY l.date, g.label').map(
+      (r) => [r.date, r.label, r.period, r.value] as never,
+    ),
+  )
+
+  // ── Settings (no secrets: tokens live in a table that is never exported) ──
+  add(
+    'settings.csv',
+    ['setting', 'value'],
+    all("SELECT key, value FROM app_settings WHERE key NOT LIKE '%token%' AND key NOT LIKE '%secret%' ORDER BY key").map((r) => [r.key, r.value] as never),
+  )
+
+  const listing = files.map((f) => `- ${f.name}`).join('\n')
+  files.unshift({
+    name: 'README.txt',
+    data:
+      `Tracker export, ${new Date().toISOString().slice(0, 10)}\n\n` +
+      'One CSV per goal or area. Dates are YYYY-MM-DD. Running and walking distance is in miles.\n' +
+      'Files made by an import have a "source" column; blank means you logged it in the app.\n\n' +
+      listing +
+      '\n',
+  })
+  return files
+}
+
+// GET /api/export — a zip of CSV files, one per goal or area
+router.get('/', (_req: Request, res: Response) => {
+  const zip = createZip(buildExportFiles())
+  res.setHeader('Content-Type', 'application/zip')
+  res.setHeader('Content-Disposition', `attachment; filename="tracker-export-${new Date().toISOString().slice(0, 10)}.zip"`)
+  res.setHeader('Cache-Control', 'no-store')
+  res.send(zip)
+})
+
+export default router

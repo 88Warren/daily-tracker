@@ -47,6 +47,8 @@ export function Modal({ open, onClose, title, children }: ModalProps) {
           flexDirection: 'column',
           gap: 12,
           boxShadow: 'var(--shadow-lg)',
+          maxHeight: '90vh',
+          overflowY: 'auto',
         }}
       >
         {/* Header */}

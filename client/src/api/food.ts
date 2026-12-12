@@ -1,14 +1,19 @@
 import api from './client'
-import type { FoodEntry, FoodResponse, FoodAllResponse } from '../types'
+import type { FoodEntry, FoodResponse, FoodLibraryResponse } from '../types'
 
 export async function getFood(date: string): Promise<FoodResponse> {
   const res = await api.get<FoodResponse>('/food', { params: { date } })
   return res.data
 }
 
-export async function getAllFood(): Promise<FoodAllResponse> {
-  const res = await api.get<FoodAllResponse>('/food/all')
+export async function getFoodLibrary(): Promise<FoodLibraryResponse> {
+  const res = await api.get<FoodLibraryResponse>('/food/library')
   return res.data
+}
+
+export async function setFoodDayConfirmed(date: string, confirmed: boolean): Promise<void> {
+  if (confirmed) await api.post(`/food/days/${date}/confirm`)
+  else await api.delete(`/food/days/${date}/confirm`)
 }
 
 export async function addFood(payload: {

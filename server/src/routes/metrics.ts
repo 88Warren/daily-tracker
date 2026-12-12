@@ -3,30 +3,6 @@ import { getDb } from '../db/database'
 
 const router = Router()
 
-// GET /api/metrics/latest — most recent weight and body fat
-router.get('/latest', (_req: Request, res: Response) => {
-  const db = getDb()
-
-  const latest = db
-    .prepare(`
-      SELECT * FROM body_metrics
-      ORDER BY date DESC
-      LIMIT 1
-    `)
-    .get()
-
-  const latestBodyFat = db
-    .prepare(`
-      SELECT * FROM body_metrics
-      WHERE body_fat_pct IS NOT NULL
-      ORDER BY date DESC
-      LIMIT 1
-    `)
-    .get()
-
-  res.json({ latest: latest || null, latest_body_fat: latestBodyFat || null })
-})
-
 // GET /api/metrics/history?start=2025-01-01&end=2025-12-31
 router.get('/history', (req: Request, res: Response) => {
   const db = getDb()

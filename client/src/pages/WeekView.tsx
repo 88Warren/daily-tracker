@@ -7,6 +7,8 @@ import { PeriodButtons } from '../components/PeriodButtons'
 import { format } from 'date-fns'
 
 const layoutStyle: React.CSSProperties = {
+  width: '100%',
+  boxSizing: 'border-box',
   maxWidth: 520,
   margin: '0 auto',
   padding: '16px 16px 24px',

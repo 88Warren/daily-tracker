@@ -15,6 +15,10 @@ import drinksRouter from './routes/drinks'
 import activitiesRouter from './routes/activities'
 import workoutsRouter from './routes/workouts'
 import booksRouter from './routes/books'
+import programmesRouter from './routes/programmes'
+import exercisesRouter from './routes/exercises'
+import importRouter from './routes/import'
+import exportRouter from './routes/export'
 import settingsRouter from './routes/settings'
 import trendsRouter from './routes/trends'
 
@@ -40,7 +44,7 @@ if (IS_PROD && process.env.BASIC_AUTH_USER && process.env.BASIC_AUTH_PASS) {
 
 // ── Core middleware ───────────────────────────────────────────────────────────
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || 'http://localhost:3000' }))
-app.use(express.json())
+app.use(express.json({ limit: '2mb' }))
 
 // ── Static client build (production) ─────────────────────────────────────────
 if (IS_PROD) {
@@ -60,6 +64,10 @@ app.use('/api/drinks',      drinksRouter)
 app.use('/api/activities',  activitiesRouter)
 app.use('/api/workouts',    workoutsRouter)
 app.use('/api/books',       booksRouter)
+app.use('/api/programmes',  programmesRouter)
+app.use('/api/exercises',   exercisesRouter)
+app.use('/api/import',      importRouter)
+app.use('/api/export',      exportRouter)
 app.use('/api/settings',    settingsRouter)
 app.use('/api/trends',      trendsRouter)
 

@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import { Card } from '../components/Card'
 import { Modal } from '../components/Modal'
-import { getYearlyGoals, getWeeklyGoals, updateYearlyTarget, updateWeeklyTarget } from '../api/goals'
+import { getYearlyGoals, getWeeklyGoals, updateYearlyTarget, updateWeeklyTarget, stopTrackingGoal, getUntrackedGoals, trackGoalAgain } from '../api/goals'
+import type { UntrackedGoal } from '../api/goals'
 import { getSettings, updateSettings } from '../api/settings'
 import { getCustomGoals, createCustomGoal, updateCustomGoal } from '../api/customGoals'
 import { useLayout } from '../components/LayoutContext'
@@ -21,7 +22,10 @@ const PERIOD_NOUN: Record<GoalPeriod, string> = { day: 'daily', week: 'weekly', 
 
 export function Settings() {
   const year = new Date().getFullYear()
-
+  // Which year's goals the yearly card is editing: this year or next (to set up in advance)
+  const [goalYear, setGoalYear] = useState(year)
+  // Goals from earlier years that are not tracked in goalYear
+  const [untracked, setUntracked] = useState<UntrackedGoal[]>([])
   // ── Built-in goal state ─────────────────────────────────────────────────────
   const [yearlyGoals, setYearlyGoals] = useState<YearlyGoal[]>([])
   const [weeklyGoals, setWeeklyGoals] = useState<WeeklyGoal[]>([])
@@ -70,6 +74,68 @@ export function Settings() {
     setCustomGoals(r.goals)
   }
 
+  function editsFor(goals: YearlyGoal[]): Record<string, YearlyEdit> {
+    const ye: Record<string, YearlyEdit> = {}
+    for (const g of goals) {
+      ye[g.goal_key] = {
+        target: String(g.target),
+        q1: String(g.q1 ?? ''),
+        q2: String(g.q2 ?? ''),
+        q3: String(g.q3 ?? ''),
+        q4: String(g.q4 ?? ''),
+      }
+    }
+    return ye
+  }
+
+  async function loadGoalYear(y: number) {
+    try {
+      const [r, un] = await Promise.all([getYearlyGoals(y), getUntrackedGoals(y)])
+      setGoalYear(y)
+      setYearlyGoals(r.goals)
+      setYearlyEdits(editsFor(r.goals))
+      setUntracked(un)
+      setCardStatus('year', 'idle')
+    } catch {
+      setCardStatus('year', 'error')
+    }
+  }
+
+  async function chooseGoalYear(y: number) {
+    if (y === goalYear) return
+    await loadGoalYear(y)
+  }
+
+  // Stop tracking from this year on: the goal disappears from the tracker for goalYear and later,
+  // while everything logged and the earlier years' targets stay.
+  async function stopGoal(goal: { goal_key: string; label: string }) {
+    if (!window.confirm(`Stop tracking ${goal.label} from ${goalYear}? Everything you've logged and your earlier years' goals are kept.`)) return
+    try {
+      await stopTrackingGoal(goal.goal_key, goalYear)
+      await loadGoalYear(goalYear)
+    } catch {
+      setCardStatus('year', 'error')
+    }
+  }
+
+  async function trackAgain(goalKey: string) {
+    try {
+      await trackGoalAgain(goalKey, goalYear)
+      await loadGoalYear(goalYear)
+    } catch {
+      setCardStatus('year', 'error')
+    }
+  }
+
+  async function setCustomStopped(id: number, stoppedYear: number | null) {
+    try {
+      await updateCustomGoal(id, { stopped_year: stoppedYear })
+      await reloadCustom()
+    } catch {
+      setCardStatus('year', 'error')
+    }
+  }
+
   useEffect(() => {
     Promise.all([getYearlyGoals(year), getWeeklyGoals(), getSettings(), getCustomGoals()])
       .then(([yearly, weekly, appData, custom]) => {
@@ -78,17 +144,8 @@ export function Settings() {
         setAppSettings(appData.settings)
         setCustomGoals(custom.goals)
 
-        const ye: Record<string, YearlyEdit> = {}
-        for (const g of yearly.goals) {
-          ye[g.goal_key] = {
-            target: String(g.target),
-            q1: String(g.q1 ?? ''),
-            q2: String(g.q2 ?? ''),
-            q3: String(g.q3 ?? ''),
-            q4: String(g.q4 ?? ''),
-          }
-        }
-        setYearlyEdits(ye)
+        setYearlyEdits(editsFor(yearly.goals))
+        getUntrackedGoals(year).then(setUntracked).catch(() => { /* optional */ })
 
         const we: Record<string, string> = {}
         for (const g of weekly.goals) we[g.goal_key] = String(g.target)
@@ -104,7 +161,7 @@ export function Settings() {
   const merged = (g: CustomGoal): CustomGoal => ({ ...g, ...customEdits[g.id] })
   const goalsFor = (period: GoalPeriod) => customGoals.filter((g) => g.period === period).map(merged)
   const feeders = customGoals.filter((g) => g.period !== 'year')
-  const rowsFor = (group: 'day' | 'week' | 'month' | 'year') => [
+  const rowsFor = (group: 'day' | 'week' | 'month') => [
     ...cardsFor(group).map((c) => ({ id: c.id, label: c.label })),
     ...(group === 'month' ? [] : goalsFor(group).map((g) => ({ id: `custom:${g.id}`, label: g.label }))),
   ]
@@ -177,7 +234,7 @@ export function Settings() {
             q4: parseFloat(e.q4) || undefined,
             label: g.label,
             unit: g.unit,
-          }, year)
+          }, goalYear)
         }),
       )
       await saveCustom('year')
@@ -199,14 +256,20 @@ export function Settings() {
   }
 
   // ── Theme / daily fields ────────────────────────────────────────────────────
-  const currentTheme = appEdits.theme ?? appSettings.theme
-
-  function toggleTheme() {
-    const next = currentTheme === 'light' ? 'dark' : 'light'
-    setAppEdits((prev) => ({ ...prev, theme: next }))
+  const currentTheme = appSettings.theme
+  async function toggleTheme() {
+    const prev = currentTheme
+    const next = prev === 'light' ? 'dark' : 'light'
     document.documentElement.dataset.theme = next
+    setAppSettings((a) => ({ ...a, theme: next }))
+    try {
+      await updateSettings({ theme: next })
+    } catch {
+      // could not save: put the old theme back
+      document.documentElement.dataset.theme = prev
+      setAppSettings((a) => ({ ...a, theme: prev }))
+    }
   }
-
   const dailyFields: Array<{ key: 'kcal_target' | 'protein_target' | 'water_target' | 'pressups_target'; label: string; unit: string }> = [
     { key: 'kcal_target',     label: 'Calories',   unit: 'kcal' },
     { key: 'protein_target',  label: 'Protein',    unit: 'g'    },
@@ -256,28 +319,6 @@ export function Settings() {
               ))}
             </div>
 
-            <div style={{ marginTop: 'var(--space-5)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div>
-                <span style={labelStyle}>Theme</span>
-                <span style={{ display: 'block', ...mutedXs }}>{currentTheme === 'light' ? 'Light mode' : 'Dark mode'}</span>
-              </div>
-              <button
-                onClick={toggleTheme}
-                style={{
-                  width: 52, height: 28, borderRadius: 'var(--radius-full)', border: 'none', position: 'relative', flexShrink: 0,
-                  backgroundColor: currentTheme === 'dark' ? 'var(--color-accent)' : 'var(--color-border)',
-                  cursor: 'pointer', transition: 'background-color var(--transition-fast)',
-                }}
-                aria-label={`Switch to ${currentTheme === 'light' ? 'dark' : 'light'} mode`}
-              >
-                <span style={{
-                  position: 'absolute', top: 3, left: currentTheme === 'dark' ? 27 : 3, width: 22, height: 22,
-                  borderRadius: '50%', backgroundColor: '#fff', transition: 'left var(--transition-fast)',
-                  boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
-                }} />
-              </button>
-            </div>
-
             <VisibilityList rows={rowsFor('day')} hidden={hiddenIds} onToggle={toggleHidden} />
             <CustomGoalList
               period="day"
@@ -325,17 +366,51 @@ export function Settings() {
 
           {/* ── Yearly ── */}
           <Card>
-            <h2 style={titleStyle}>{year} goals</h2>
+            <h2 style={titleStyle}>{goalYear} goals</h2>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 'var(--space-3)' }}>
+              {[year, year + 1].map((y) => (
+                <button
+                  key={y}
+                  onClick={() => chooseGoalYear(y)}
+                  style={{
+                    border: '1px solid var(--color-border)',
+                    borderRadius: 'var(--radius-full)',
+                    padding: '6px 14px',
+                    fontSize: 'var(--text-sm)',
+                    cursor: 'pointer',
+                    background: y === goalYear ? 'var(--color-accent-light)' : 'var(--color-surface)',
+                    borderColor: y === goalYear ? 'var(--color-accent)' : 'var(--color-border)',
+                    color: y === goalYear ? 'var(--color-accent-dark)' : 'var(--color-text-primary)',
+                    fontWeight: y === goalYear ? 600 : 400,
+                  }}
+                >
+                  {y}
+                </button>
+              ))}
+            </div>
+            {goalYear > year && (
+              <p style={{ ...mutedXs, margin: '0 0 var(--space-4)' }}>
+                Started from your {goalYear - 1} targets. Change what you like and press Save.
+              </p>
+            )}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
               {yearlyGoals.map((goal) => {
                 const e = yearlyEdits[goal.goal_key] ?? { target: '', q1: '', q2: '', q3: '', q4: '' }
                 return (
                   <div key={goal.goal_key}>
-                    <div style={{ ...labelStyle, fontWeight: 600, marginBottom: 'var(--space-2)' }}>
-                      {goal.label}
-                      <span style={{ ...mutedXs, marginLeft: 'var(--space-2)' }}>
-                        ({goal.direction === 'below' ? 'stay under' : 'reach'} {goal.unit})
+                    <div style={{ ...labelStyle, fontWeight: 600, marginBottom: 'var(--space-2)', display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+                      <span>
+                        {goal.label}
+                        <span style={{ ...mutedXs, marginLeft: 'var(--space-2)' }}>
+                          ({goal.direction === 'below' ? 'stay under' : 'reach'} {goal.unit})
+                        </span>
                       </span>
+                      <button
+                        onClick={() => stopGoal(goal)}
+                        style={{ border: 0, background: 'none', color: 'var(--color-accent-dark)', fontSize: 'var(--text-xs)', cursor: 'pointer', padding: 0, flexShrink: 0 }}
+                      >
+                        Stop tracking in {goalYear}
+                      </button>
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 'var(--space-2)' }}>
                       {(['target', 'q1', 'q2', 'q3', 'q4'] as const).map((field) => (
@@ -358,7 +433,37 @@ export function Settings() {
                 )
               })}
             </div>
-            <VisibilityList rows={rowsFor('year')} hidden={hiddenIds} onToggle={toggleHidden} />
+            {(untracked.length > 0 || goalsFor('year').length > 0) && (
+              <div style={{ marginTop: 'var(--space-5)', borderTop: '1px solid var(--color-border)', paddingTop: 'var(--space-4)' }}>
+                {goalsFor('year').map((g) => {
+                  const tracked = g.stopped_year == null || goalYear < g.stopped_year
+                  return (
+                    <div key={`own-${g.id}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '6px 0', fontSize: 'var(--text-sm)' }}>
+                      <span style={{ color: tracked ? 'var(--color-text-primary)' : 'var(--color-text-muted)' }}>
+                        {g.label}{!tracked && ` (not tracked from ${g.stopped_year})`}
+                      </span>
+                      <button
+                        onClick={() => (tracked ? setCustomStopped(g.id, goalYear) : setCustomStopped(g.id, null))}
+                        style={{ border: 0, background: 'none', color: 'var(--color-accent-dark)', fontSize: 'var(--text-xs)', cursor: 'pointer', padding: 0 }}
+                      >
+                        {tracked ? `Stop tracking in ${goalYear}` : 'Track again'}
+                      </button>
+                    </div>
+                  )
+                })}
+                {untracked.map((g) => (
+                  <div key={g.goal_key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '6px 0', fontSize: 'var(--text-sm)' }}>
+                    <span style={{ color: 'var(--color-text-muted)' }}>{g.label} (not tracked in {goalYear})</span>
+                    <button
+                      onClick={() => trackAgain(g.goal_key)}
+                      style={{ border: 0, background: 'none', color: 'var(--color-accent-dark)', fontSize: 'var(--text-xs)', cursor: 'pointer', padding: 0 }}
+                    >
+                      Track again
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
             <CustomGoalList
               period="year"
               goals={goalsFor('year')}
@@ -369,6 +474,45 @@ export function Settings() {
           </Card>
         </>
       )}
+
+      {/* ── Appearance ── */}
+      <Card>
+        <h2 style={titleStyle}>Appearance</h2>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div>
+            <span style={labelStyle}>Theme</span>
+            <span style={{ display: 'block', ...mutedXs }}>{currentTheme === 'light' ? 'Light mode' : 'Dark mode'}</span>
+          </div>
+          <button
+            onClick={toggleTheme}
+            style={{
+              width: 52, height: 28, borderRadius: 'var(--radius-full)', border: 'none', position: 'relative', flexShrink: 0,
+              backgroundColor: currentTheme === 'dark' ? 'var(--color-accent)' : 'var(--color-border)',
+              cursor: 'pointer', transition: 'background-color var(--transition-fast)',
+            }}
+            aria-label={`Switch to ${currentTheme === 'light' ? 'dark' : 'light'} mode`}
+          >
+            <span style={{
+              position: 'absolute', top: 3, left: currentTheme === 'dark' ? 27 : 3, width: 22, height: 22,
+              borderRadius: '50%', backgroundColor: '#fff', transition: 'left var(--transition-fast)',
+              boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
+            }} />
+          </button>
+        </div>
+
+      </Card>
+
+      {/* ── Your data ── */}
+      <Card>
+        <h2 style={titleStyle}>Your data</h2>
+        <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', margin: '0 0 var(--space-4)' }}>
+          Download everything as a zip of CSV files, one per goal or area: alcohol, running and walking, parkruns,
+          weights, food, body metrics, books and more. Past data can be added back from History.
+        </p>
+        <a href="/api/export" download style={{ ...btnGold, textDecoration: 'none', boxSizing: 'border-box' }}>
+          Download all data
+        </a>
+      </Card>
 
       <Modal open={addPeriod !== null} onClose={() => setAddPeriod(null)} title={addPeriod ? `Add ${PERIOD_NOUN[addPeriod]} goal` : ''}>
         {addPeriod && (
@@ -729,6 +873,8 @@ const focusIn = (e: React.FocusEvent<HTMLInputElement>) => { e.currentTarget.sty
 const focusOut = (e: React.FocusEvent<HTMLInputElement>) => { e.currentTarget.style.borderColor = 'var(--color-border)' }
 
 const layoutStyle: React.CSSProperties = {
+  width: '100%',
+  boxSizing: 'border-box',
   maxWidth: 520,
   margin: '0 auto',
   padding: '16px 16px 24px',

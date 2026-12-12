@@ -5,12 +5,15 @@ import { addDrink } from '../api/drinks'
 import { upsertLog } from '../api/logs'
 import { addActivity } from '../api/activities'
 import { addWorkoutSet } from '../api/workouts'
+import { runImport } from '../api/imports'
+import { readLeadingDate } from '../utils/parseDate'
+import type { ImportSource, ImportSummary } from '../api/imports'
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-type Mode = 'one' | 'paste'
+type Mode = 'one' | 'paste' | 'import'
 type EntryType = 'weight' | 'bodyfat' | 'alcohol' | 'drinkfree' | 'activity' | 'lift'
 type ActivityKind = 'Run' | 'Walk' | 'Weights'
 
@@ -27,32 +30,42 @@ interface ParsedEntry {
 
 const today = () => new Date().toISOString().slice(0, 10)
 
-/** Normalise various date formats to YYYY-MM-DD. Returns null if unrecognised. */
-function normaliseDate(raw: string): string | null {
-  // Already YYYY-MM-DD
-  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw
-  // DD/MM/YYYY, DD.MM.YYYY, DD-MM-YYYY
-  const m = raw.match(/^(\d{2})[\/.\-](\d{2})[\/.\-](\d{4})$/)
-  if (m) return `${m[3]}-${m[2]}-${m[1]}`
-  return null
-}
+// Distances are entered in miles and stored in km
+const KM_PER_MILE = 1.609344
 
+/** First number in some text ("67.9kg" -> 67.9, "19.5%" -> 19.5). */
+function firstNumber(text: string): number | null {
+  const m = text.match(/-?\d+(?:\.\d+)?/)
+  return m ? parseFloat(m[0]) : null
+}
 function parseLine(line: string): ParsedEntry {
   const trimmed = line.trim()
   if (!trimmed) return { raw: line, valid: false, description: '(empty line)' }
 
-  const parts = trimmed.split(/\s+/)
-  if (parts.length < 2) return { raw: line, valid: false, description: 'Too few tokens' }
-
-  const date = normaliseDate(parts[0])
-  if (!date) return { raw: line, valid: false, description: `Unrecognised date: ${parts[0]}` }
-
-  const typeRaw = parts[1].toLowerCase()
-
+  const tokens = trimmed.split(/\s+/)
+  if (tokens.length < 2) return { raw: line, valid: false, description: 'Too few tokens' }
+  // The date can be written many ways (29/06/26, 29.06.2026, 29 Jun 2026...); it is stored as YYYY-MM-DD
+  const lead = readLeadingDate(tokens)
+  if (!lead) return { raw: line, valid: false, description: `Unrecognised date: ${tokens.slice(0, 3).join(' ')}` }
+  const date = lead.date
+  const parts = [tokens[0], ...tokens.slice(lead.used)] // parts[0] stands in for the date
+  if (parts.length < 2) return { raw: line, valid: false, description: 'Nothing after the date' }
+  let typeRaw = parts[1].toLowerCase().replace(/[^a-z0-9%.-]/g, '')
+  // "body fat 19.5" -> bodyfat; "67.9kg" / "19.5%" with no label -> weight / body fat
+  if (typeRaw === 'body' && /^fat/i.test(parts[2] ?? '')) {
+    parts.splice(2, 1)
+    typeRaw = 'bodyfat'
+  } else if (/^\d/.test(typeRaw)) {
+    if (/kg|lb/i.test(parts[1])) { parts.splice(1, 0, 'weight'); typeRaw = 'weight' }
+    else if (/%/.test(parts[1])) { parts.splice(1, 0, 'bf'); typeRaw = 'bf' }
+  }
+  const valueText = parts.slice(2).join(' ')
   // weight / wt
-  if (typeRaw === 'weight' || typeRaw === 'wt') {
-    const kg = parseFloat(parts[2])
-    if (isNaN(kg)) return { raw: line, valid: false, description: 'Missing weight value' }
+  if (typeRaw === 'weight' || typeRaw === 'wt' || typeRaw === 'bodyweight') {
+    let kg = firstNumber(valueText)
+    if (kg === null) return { raw: line, valid: false, description: 'Missing weight value' }
+    if (/lb/i.test(valueText)) kg = Math.round(kg * 0.45359237 * 10) / 10
+    if (kg < 20 || kg > 400) return { raw: line, valid: false, description: `Weight ${kg} kg does not look right` }
     return {
       raw: line,
       valid: true,
@@ -60,11 +73,11 @@ function parseLine(line: string): ParsedEntry {
       save: () => logMetric({ date, weight_kg: kg }),
     }
   }
-
   // bodyfat / bf
-  if (typeRaw === 'bodyfat' || typeRaw === 'bf') {
-    const pct = parseFloat(parts[2])
-    if (isNaN(pct)) return { raw: line, valid: false, description: 'Missing body fat value' }
+  if (typeRaw === 'bodyfat' || typeRaw === 'bf' || typeRaw === 'fat') {
+    const pct = firstNumber(valueText)
+    if (pct === null) return { raw: line, valid: false, description: 'Missing body fat value' }
+    if (pct < 2 || pct > 70) return { raw: line, valid: false, description: `Body fat ${pct}% does not look right` }
     return {
       raw: line,
       valid: true,
@@ -100,16 +113,20 @@ function parseLine(line: string): ParsedEntry {
     let km = 0
     let minutes = 0
     for (let i = 2; i < parts.length; i++) {
+      // Distance is miles by default ("5.2", "5.2mi"); "5.2km" is also accepted. Stored in km.
       const kmMatch = parts[i].match(/^([\d.]+)km$/i)
+      const miMatch = parts[i].match(/^([\d.]+)(mi|miles?)?$/i)
       const minMatch = parts[i].match(/^([\d.]+)min$/i)
       if (kmMatch) km = parseFloat(kmMatch[1])
-      if (minMatch) minutes = parseFloat(minMatch[1])
+      else if (minMatch) minutes = parseFloat(minMatch[1])
+      else if (miMatch) km = parseFloat(miMatch[1]) * KM_PER_MILE
     }
+    km = Math.round(km * 1000) / 1000
     const kind = typeRaw === 'run' ? 'Run' : 'Walk'
     return {
       raw: line,
       valid: true,
-      description: `${kind} ${km}km ${minutes}min on ${date}`,
+      description: `${kind} ${(km / KM_PER_MILE).toFixed(2)} miles ${minutes}min on ${date}`,
       save: () => addActivity({ date, type: kind, km, minutes }),
     }
   }
@@ -330,7 +347,7 @@ function OneAtATime() {
         await addActivity({
           date,
           type: actKind,
-          km: actKind === 'Weights' ? 0 : parseFloat(actKm) || 0,
+          km: actKind === 'Weights' ? 0 : Math.round((parseFloat(actKm) || 0) * KM_PER_MILE * 1000) / 1000,
           minutes: parseFloat(actMin) || 0,
         })
       } else if (type === 'lift') {
@@ -474,7 +491,7 @@ function OneAtATime() {
           ) : (
             <div style={twoColGrid}>
               <div>
-                <label style={labelStyle}>Distance (km)</label>
+                <label style={labelStyle}>Distance (miles)</label>
                 <TextInput
                   type="number"
                   step="0.01"
@@ -603,7 +620,7 @@ function PasteFromNotes() {
         value={text}
         onChange={e => setText(e.target.value)}
         placeholder={
-          'One entry per line, e.g.:\n2025-01-15 weight 82.5\n2025-01-15 run 5.2km 28min\n2025-01-15 alcohol 3.5'
+          'One entry per line, e.g.:\n29/06/26 weight 62.1kg\n29 Jun 2026 BF 13.9%\n2025-01-15 run 3.1mi 28min\n15.01.25 alcohol 3.5\n(dates can be 29/06/26, 29.06.2026, 29 Jun 26...)'
         }
       />
 
@@ -700,6 +717,184 @@ function PasteFromNotes() {
 }
 
 // ---------------------------------------------------------------------------
+// Import from a file or a pasted list
+// ---------------------------------------------------------------------------
+const IMPORT_SOURCES: Array<{
+  key: ImportSource | 'books_csv' | 'audiobooks_csv'
+  label: string
+  hint: string
+  file: boolean
+  binary?: boolean
+  apiSource?: ImportSource // which server importer handles it, when different from `key`
+  format?: 'Book' | 'Audiobook'
+}> = [
+  { key: 'hellohabit', label: 'Hello Habit', hint: 'Choose the Hello Habit activity CSV. Walks, runs and weights sessions are added. Protein, calories and fasting columns are ignored.', file: true },
+  { key: 'drinkaware', label: 'Drinkaware', hint: 'Choose the DrinkSummary CSV from the Drinkaware export. Daily units and drink-free days are added.', file: true },
+  { key: 'parkrun', label: 'Parkrun', hint: 'Choose your parkrun results spreadsheet (.xlsx). Trelai Park runs count as Trelai parkruns, any other event as a tourist parkrun.', file: true, binary: true },
+  { key: 'workouts', label: 'Workout table', hint: 'Copy the whole progress table from Notes, including the header row, and paste it here. The year is used for the date columns.', file: false },
+  { key: 'books_csv', label: 'Books CSV', hint: 'Choose your books CSV (columns Year, Month, Title, Author). Each row is added as a book finished in that month.', file: true, apiSource: 'books', format: 'Book' },
+  { key: 'audiobooks_csv', label: 'Audiobooks CSV', hint: 'Choose your audiobooks CSV (columns Year, Month, Title, Author). Each row is added as an audiobook finished in that month.', file: true, apiSource: 'books', format: 'Audiobook' },
+  { key: 'books', label: 'Books list', hint: 'Paste your list: "Books 2026" on one line, then "1. Jan: Title by Author" lines below it. With just a year (2019) and plain "Title by Author" lines, books are dated 1 January of that year.', file: false },
+]
+
+const COUNT_LABELS: Record<string, string> = {
+  trelai_parkruns: 'Trelai parkruns',
+  tourist_parkruns: 'tourist parkruns',
+  workout_days: 'workout days',
+  sets: 'sets',
+  exercises: 'different exercises',
+  walks: 'walks',
+  runs: 'runs',
+  weights_sessions: 'weights sessions',
+  drinking_days: 'days with drinks',
+  total_units: 'units in total',
+  drink_free_days: 'drink-free days',
+  books: 'books',
+  audiobooks: 'audiobooks',
+  already_in_app: 'already in the app (skipped)',
+}
+
+function ImportFile() {
+  const [source, setSource] = useState<ImportSource | 'books_csv' | 'audiobooks_csv'>('hellohabit')
+  const [text, setText] = useState('')
+  const [fileName, setFileName] = useState('')
+  const [summary, setSummary] = useState<ImportSummary | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [year, setYear] = useState(String(new Date().getFullYear()))
+  const current = IMPORT_SOURCES.find((s) => s.key === source)!
+
+  function reset(next: typeof source) {
+    setSource(next)
+    setText('')
+    setFileName('')
+    setSummary(null)
+    setError('')
+  }
+
+  async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0]
+    if (!f) return
+    setFileName(f.name)
+    if (current.binary) {
+      const bytes = new Uint8Array(await f.arrayBuffer())
+      let bin = ''
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+      setText(btoa(bin))
+    } else {
+      setText(await f.text())
+    }
+    setSummary(null)
+    setError('')
+  }
+
+  async function run(dryRun: boolean) {
+    setBusy(true)
+    setError('')
+    try {
+      setSummary(await runImport(current.apiSource ?? (source as ImportSource), current.binary ? { data: text } : { text, year: Number(year) || undefined, format: current.format }, dryRun))
+    } catch {
+      setError('Could not read that. Check it is the right file and the server is running.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const found = summary ? Object.values(summary.counts).some((n) => n > 0) : false
+  const newFound = summary ? Object.entries(summary.counts).some(([k, n]) => k !== 'already_in_app' && n > 0) : false
+
+  return (
+    <div>
+      <div style={{ ...chipRowStyle, marginBottom: 8 }}>
+        {IMPORT_SOURCES.map((s) => (
+          <Chip key={s.key} label={s.label} selected={source === s.key} onClick={() => reset(s.key)} />
+        ))}
+      </div>
+      <p style={{ margin: '0 0 8px', fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>{current.hint}</p>
+
+      {current.file ? (
+        <label style={{ ...labelStyle, display: 'block' }}>
+          {fileName || (current.binary ? 'Spreadsheet (.xlsx)' : 'CSV file')}
+          <input type="file" accept={current.binary ? '.xlsx' : '.csv,text/csv'} onChange={onFile} style={{ display: 'block', marginTop: 6 }} />
+        </label>
+      ) : (
+        <FocusTextarea
+          value={text}
+          onChange={(e) => { setText(e.target.value); setSummary(null) }}
+          placeholder={source === 'workouts' ? 'Paste the table here' : 'Books 2026\n1. Jan: Bob Marley: The Untold Story by Chris Salewicz'}
+        />
+      )}
+
+      {source === 'workouts' && (
+        <label style={{ ...labelStyle, display: 'block', marginTop: 8 }}>
+          Year
+          <input
+            type="number"
+            value={year}
+            onChange={(e) => setYear(e.target.value)}
+            style={{ display: 'block', width: 100, marginTop: 4, padding: '8px 10px', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', background: 'var(--color-bg)', color: 'var(--color-text-primary)' }}
+          />
+        </label>
+      )}
+
+      <button
+        type="button"
+        onClick={() => run(true)}
+        disabled={!text.trim() || busy}
+        style={{ ...goldButton, opacity: !text.trim() || busy ? 0.5 : 1 }}
+      >
+        {busy && !summary ? 'Checking…' : 'Check before importing'}
+      </button>
+
+      {error && <p style={{ margin: '8px 0 0', fontSize: 'var(--text-sm)', color: 'var(--color-warning, #e07b39)' }}>{error}</p>}
+
+      {summary && (
+        <div style={{ marginTop: 12, fontSize: 'var(--text-sm)' }}>
+          {summary.saved ? (
+            <p style={{ margin: '0 0 6px', color: 'var(--color-success)' }}>✓ Imported.</p>
+          ) : (
+            <p style={{ margin: '0 0 6px', color: 'var(--color-text-muted)' }}>
+              {found ? 'Found in the file:' : 'Nothing to import from this file.'}
+            </p>
+          )}
+          {Object.entries(summary.counts).map(([k, n]) => (
+            <div key={k} style={{ color: 'var(--color-text-primary)' }}>
+              <b>{n}</b> {COUNT_LABELS[k] ?? k}
+            </div>
+          ))}
+          {summary.first && (
+            <div style={{ color: 'var(--color-text-muted)', marginTop: 4 }}>
+              {summary.first} to {summary.last}
+            </div>
+          )}
+          {summary.preview && summary.preview.length > 0 && (
+            <div style={{ margin: '8px 0 0', maxHeight: 180, overflowY: 'auto', color: 'var(--color-text-muted)', background: 'var(--color-surface-alt)', borderRadius: 'var(--radius-md)', padding: '6px 8px' }}>
+              {summary.preview.slice(0, 300).map((l, i) => <div key={i}>{l}</div>)}
+            </div>
+          )}
+          {summary.warnings.length > 0 && (
+            <ul style={{ margin: '8px 0 0', paddingLeft: 18, color: 'var(--color-text-muted)', maxHeight: 120, overflowY: 'auto' }}>
+              {summary.warnings.slice(0, 20).map((w, i) => <li key={i}>{w}</li>)}
+              {summary.warnings.length > 20 && <li>…and {summary.warnings.length - 20} more</li>}
+            </ul>
+          )}
+          {!summary.saved && newFound && (
+            <button
+              type="button"
+              onClick={() => run(false)}
+              disabled={busy}
+              style={{ ...goldButton, opacity: busy ? 0.6 : 1 }}
+            >
+              {busy ? 'Importing…' : 'Import'}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // PastData (exported)
 // ---------------------------------------------------------------------------
 
@@ -731,9 +926,14 @@ export function PastData() {
           selected={mode === 'paste'}
           onClick={() => setMode('paste')}
         />
+        <Chip
+          label="Import a file"
+          selected={mode === 'import'}
+          onClick={() => setMode('import')}
+        />
       </div>
 
-      {mode === 'one' ? <OneAtATime /> : <PasteFromNotes />}
+      {mode === 'one' ? <OneAtATime /> : mode === 'paste' ? <PasteFromNotes /> : <ImportFile />}
     </Card>
   )
 }

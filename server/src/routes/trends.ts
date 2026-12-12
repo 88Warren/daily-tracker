@@ -16,20 +16,6 @@ router.get('/', (req: Request, res: Response) => {
 
   // ── Summary stats ───────────────────────────────────────────────────────────
 
-  // Workout days (days with at least one set)
-  const workoutDays = db.prepare(`
-    SELECT COUNT(DISTINCT date) as count
-    FROM workout_sets
-    WHERE date >= ? AND date <= ?
-  `).get(start, end) as { count: number }
-
-  // Total distance from activities (km)
-  const totalKm = db.prepare(`
-    SELECT COALESCE(SUM(km), 0) as total
-    FROM activity_entries
-    WHERE date >= ? AND date <= ?
-  `).get(start, end) as { total: number }
-
   // Alcohol units from drink_entries
   const totalUnits = db.prepare(`
     SELECT COALESCE(SUM(units), 0) as total
@@ -43,28 +29,6 @@ router.get('/', (req: Request, res: Response) => {
     FROM habit_logs
     WHERE habit_key = 'drink_free' AND value = 1 AND date >= ? AND date <= ?
   `).get(start, end) as { count: number }
-
-  // Avg protein (from food_entries)
-  const proteinStats = db.prepare(`
-    SELECT AVG(daily_total) as avg
-    FROM (
-      SELECT date, SUM(protein_g) as daily_total
-      FROM food_entries
-      WHERE date >= ? AND date <= ?
-      GROUP BY date
-    )
-  `).get(start, end) as { avg: number | null }
-
-  // Avg calories (from food_entries)
-  const calorieStats = db.prepare(`
-    SELECT AVG(daily_total) as avg
-    FROM (
-      SELECT date, SUM(kcal) as daily_total
-      FROM food_entries
-      WHERE date >= ? AND date <= ?
-      GROUP BY date
-    )
-  `).get(start, end) as { avg: number | null }
 
   // ── Weight & body fat data points ──────────────────────────────────────────
 
@@ -124,12 +88,8 @@ router.get('/', (req: Request, res: Response) => {
     start,
     end,
     summary: {
-      workout_days:    workoutDays.count,
-      total_km:        totalKm.total,
       total_units:     totalUnits.total,
       drink_free_days: drinkFreeDays.count,
-      avg_protein:     proteinStats.avg,
-      avg_calories:    calorieStats.avg,
     },
     weight_points:    weightPoints,
     body_fat_points:  bodyFatPoints,
