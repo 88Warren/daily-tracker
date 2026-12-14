@@ -76,7 +76,7 @@ git push origin v1.0.0
 1. **check** job — type-checks client + server, runs server tests, verifies the client builds
 2. **deploy** job (only runs if check passes):
    - Builds a `linux/amd64` image and scans it with Trivy (blocks on CRITICAL CVEs)
-   - Builds and pushes a multi-arch (`amd64` + `arm64`) image to Docker Hub as `lmwcode/tracker:v1.x.x` and `:latest`
+   - Builds and pushes an `amd64` image to Docker Hub as `lmwcode/tracker:v1.x.x` and `:latest`
    - Fires a `repository_dispatch` event to the `lmw-recovery-helmchart` repo, passing the new version tag
    - The helm chart workflow picks up the event and runs `helm upgrade --set app.image.tag=v1.x.x` on the VPS
    - Health checks `https://tracker.lmwrecovery.co.uk/api/health`

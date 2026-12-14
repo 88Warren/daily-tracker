@@ -16,6 +16,8 @@
     "cross-spawn": "7.1.2"
   },
   "overrides": {
-    "cross-spawn": "7.1.2"
+    "cross-spawn": "7.1.2",
+    "test-exclude": "^8.0.0",
+    "node-domexception": "npm:@nolyfill/domexception@^1.0.28"
   }
 }

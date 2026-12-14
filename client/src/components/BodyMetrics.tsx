@@ -182,7 +182,7 @@ function MetricChart({ points, unit, color }: {
         <YAxis tick={{ fontSize: 10, fill: 'var(--color-text-muted)' }} domain={['auto', 'auto']} />
         <Tooltip
           contentStyle={{ backgroundColor: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 10, fontSize: 13 }}
-          formatter={(v: number) => [`${v} ${unit}`]}
+          formatter={(v) => [`${v} ${unit}`]}
         />
         <Line
           type="monotone"

@@ -415,7 +415,7 @@ function LineChartPanel({ points, unit, color, emptyMsg }: LineChartPanelProps) 
           <YAxis tick={{ fontSize: 10, fill: 'var(--color-text-muted)' }} domain={['auto', 'auto']} />
           <Tooltip
             contentStyle={{ backgroundColor: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 10, fontSize: 13 }}
-            formatter={(v: number) => [`${v} ${unit}`]}
+            formatter={(v) => [`${v} ${unit}`]}
           />
           <Line type="monotone" dataKey="value" stroke={color} strokeWidth={2.5}
             dot={points.length <= 45 ? { r: 3, fill: color, strokeWidth: 0 } : false}
@@ -453,7 +453,7 @@ function BarChartPanel({ buckets, color, emptyMsg }: BarChartPanelProps) {
         <YAxis tick={{ fontSize: 10, fill: 'var(--color-text-muted)' }} />
         <Tooltip
           contentStyle={{ backgroundColor: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 10, fontSize: 13 }}
-          formatter={(v: number) => [v.toFixed(1)]}
+          formatter={(v) => [Number(v).toFixed(1)]}
         />
         <Bar dataKey="value" fill={color} radius={[2, 2, 0, 0]} />
       </BarChart>

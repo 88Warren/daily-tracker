@@ -16,8 +16,7 @@
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
     "express-basic-auth": "^1.2.1",
-    "googleapis": "^190.0.0",
-    "node-fetch": "^3.3.2"
+    "googleapis": "^190.0.0"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.11",
@@ -31,7 +30,6 @@
     "supertest": "^7.0.0",
     "ts-jest": "^29.2.5",
     "ts-node": "^10.9.2",
-    "ts-node-dev": "^2.0.0",
     "typescript": "^5.4.5"
   }
 }

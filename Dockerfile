@@ -1,8 +1,8 @@
 # Multi-stage build — builds the React client then the Express server, serves both from one container.
-# Multi-arch compatible — builds for linux/amd64 and linux/arm64.
+# Built for linux/amd64 (the IONOS VPS is x86_64).
 #
 # docker buildx build \
-#   --platform linux/amd64,linux/arm64 \
+#   --platform linux/amd64 \
 #   -t lmwcode/tracker:v1.0.0 \
 #   --no-cache --push .
 

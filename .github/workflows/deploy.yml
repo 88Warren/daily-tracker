@@ -66,10 +66,7 @@ jobs:
         id: tag
         run: echo "VERSION=${GITHUB_REF_NAME}" >> $GITHUB_OUTPUT
 
-      # ── 3. Set up QEMU + buildx for multi-arch ────────────────────────────────
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
+      # ── 3. Set up buildx (amd64 only: the IONOS VPS is x86_64) ───────────────
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
@@ -100,12 +97,12 @@ jobs:
           severity: CRITICAL
           ignore-unfixed: true
 
-      # ── 7. Build & push multi-arch image ──────────────────────────────────────
+      # ── 7. Build & push image ─────────────────────────────────────────────────
       - name: Build and push
         uses: docker/build-push-action@v7
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/amd64
           push: true
           no-cache: true
           tags: |
