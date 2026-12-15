@@ -202,7 +202,7 @@ function ActivityCard({ type, miles, isPending, onAdd, onRemoveLatest }: {
           style={{ ...btnGoldOutline, opacity: cantDecrease ? 0.4 : 1, cursor: cantDecrease ? 'not-allowed' : 'pointer' }}
           aria-label={`Remove the last ${type.toLowerCase()} logged today`}
         >
-          Remove
+          Undo
         </button>
         <button
           onClick={() => setAdding(true)}
@@ -210,7 +210,7 @@ function ActivityCard({ type, miles, isPending, onAdd, onRemoveLatest }: {
           style={{ ...btnGold, opacity: isPending ? 0.65 : 1, cursor: isPending ? 'not-allowed' : 'pointer' }}
           aria-label={`Add a ${type.toLowerCase()}`}
         >
-          + Add
+          Add
         </button>
       </div>
       <AddActivityModal type={type} open={adding} onClose={() => setAdding(false)} onSave={onAdd} />

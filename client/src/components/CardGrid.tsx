@@ -21,7 +21,9 @@ export interface CardItem {
 
 const gridStyle: CSSProperties = {
   display: 'grid',
-  gridTemplateColumns: '1fr 1fr',
+  // minmax(0, 1fr): a card's content can never widen its column (a plain 1fr grows to fit,
+  // which made the Today page wider than a phone screen and pushed the bottom nav off the edge)
+  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
   gap: 'var(--space-4)',
 }
 

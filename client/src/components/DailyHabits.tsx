@@ -139,16 +139,18 @@ function CounterCard({ def, target, value, isPending, onChange }: {
           onClick={() => onChange(-def.step)}
           disabled={cantDecrease}
           style={{ ...btnGoldOutline, opacity: cantDecrease ? 0.4 : 1, cursor: cantDecrease ? 'not-allowed' : 'pointer' }}
-          aria-label={`Decrease ${def.label}`}
+          aria-label={`Remove ${def.step} ${def.unit} of ${def.label.toLowerCase()}`}
         >
-          −{def.step} {def.unit}
+          {/* The unit is left off so the label fits a narrow card on a phone */}
+          −{def.step}
         </button>
         <button
           onClick={() => onChange(def.step)}
           disabled={isPending}
           style={{ ...btnGold, opacity: isPending ? 0.65 : 1, cursor: isPending ? 'not-allowed' : 'pointer' }}
+          aria-label={`Add ${def.step} ${def.unit} of ${def.label.toLowerCase()}`}
         >
-          +{def.step} {def.unit}
+          +{def.step}
         </button>
       </div>
     </Card>
