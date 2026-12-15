@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express'
 import { getDb } from '../db/database'
 import { createZip, toCsv, ZipFile } from '../utils/zip'
 import { parseParkrunNote } from '../utils/parkrunNote'
+import { formatDuration } from '../utils/csvImport'
 
 const router = Router()
 
@@ -37,11 +38,13 @@ export function buildExportFiles(): ZipFile[] {
     all("SELECT date FROM habit_logs WHERE habit_key = 'drink_free' AND value = 1 ORDER BY date").map((r) => [r.date] as never),
   )
 
-  // ── Running and walking (distance in miles) ──
+  // ── Running and walking (distance in miles, time as m:ss or h:mm:ss when logged) ──
   add(
     'running_walking.csv',
-    ['date', 'type', 'miles'],
-    all('SELECT * FROM activity_entries ORDER BY date, id').map((r) => [r.date, r.type, round((r.km as number) / KM_PER_MILE)] as never),
+    ['date', 'type', 'miles', 'time'],
+    all('SELECT * FROM activity_entries ORDER BY date, id').map(
+      (r) => [r.date, r.type, round((r.km as number) / KM_PER_MILE), (r.minutes as number) > 0 ? formatDuration(r.minutes as number) : null] as never,
+    ),
   )
 
   // ── Parkruns (a yearly goal) ──

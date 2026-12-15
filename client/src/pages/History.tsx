@@ -210,11 +210,13 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
                     )
                   }
                   const pct = Math.min(g.current / target, 1)
-                  // Brand grey while working towards the goal, brand gold once it is reached.
-                  // Stay-under goals (alcohol) stay grey, and turn to the warning colour if the limit is passed.
-                  const barColor = g.direction === 'above'
-                    ? (g.current >= target ? 'var(--color-accent)' : 'var(--color-text-muted)')
-                    : (g.current > target ? 'var(--color-warning)' : 'var(--color-text-muted)')
+                  // Reach goals: brand grey while working towards the goal, brand gold once it is reached.
+                  // Stay-under goals (alcohol): gold while under the limit and within pace, or once the period
+                  // ends under it; grey when above pace; the warning colour once the limit is passed.
+                  const under = g.direction === 'below' ? stayUnderStatus(g.current, target, elapsedShare(start, end)) : null
+                  const barColor = under
+                    ? under.color
+                    : g.current >= target ? 'var(--color-accent)' : 'var(--color-text-muted)'
                   return (
                     <div key={g.goal_key}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
@@ -232,6 +234,11 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
                           transition: 'width var(--transition-base)',
                         }} />
                       </div>
+                      {under && (
+                        <div style={{ fontSize: 'var(--text-xs)', marginTop: 4, color: under.status === 'over' ? 'var(--color-warning)' : 'var(--color-text-muted)' }}>
+                          {under.text}
+                        </div>
+                      )}
                     </div>
                   )
                 })}
@@ -347,6 +354,11 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
             />
           </Card>
 
+          {/* ── 5K times ── */}
+          <Card>
+            <PanelHeader title="5K run times" />
+            <FiveKPanel points={(data.run_5k_points ?? []).map((p) => ({ ...p, label: fmtDate(p.date) }))} />
+          </Card>
           {/* ── Parkruns in the period being viewed ── */}
           {parkruns.length > 0 && <ParkrunCard title={`Parkruns, ${label}`} runs={parkruns} />}
           {/* ── Books and audiobooks finished in the period ── */}
@@ -435,6 +447,51 @@ function LineChartPanel({ points, unit, color, emptyMsg }: LineChartPanelProps) 
   )
 }
 
+/** Minutes to "25:57" */
+function mmss(minutes: number): string {
+  const total = Math.round(minutes * 60)
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
+}
+
+/** 5K times over the period. Lower is faster, so the change line says faster or slower. */
+function FiveKPanel({ points }: { points: Array<{ date: string; label: string; km: number; value: number }> }) {
+  if (points.length === 0) return <EmptyMsg msg="No timed runs of about 5 km in this period." />
+  const first = points[0]
+  const last = points[points.length - 1]
+  const best = points.reduce((b, p) => (p.value < b.value ? p : b))
+  const change = last.value - first.value
+  return (
+    <>
+      <ResponsiveContainer width="100%" height={160}>
+        <LineChart data={points} margin={{ top: 5, right: 8, left: -12, bottom: 0 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
+          <XAxis dataKey="label" tick={{ fontSize: 10, fill: 'var(--color-text-muted)' }} interval="preserveStartEnd" />
+          <YAxis tick={{ fontSize: 10, fill: 'var(--color-text-muted)' }} domain={['auto', 'auto']} tickFormatter={(v) => mmss(Number(v))} />
+          <Tooltip
+            contentStyle={{ backgroundColor: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 10, fontSize: 13 }}
+            formatter={(v, _n, item) => [`${mmss(Number(v))} (${(item.payload as { km: number }).km} km run)`]}
+          />
+          <Line type="monotone" dataKey="value" stroke="var(--color-success)" strokeWidth={2.5}
+            dot={points.length <= 45 ? { r: 3, fill: 'var(--color-success)', strokeWidth: 0 } : false}
+            activeDot={{ r: 5 }} connectNulls />
+        </LineChart>
+      </ResponsiveContainer>
+      <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--color-text-muted)', fontSize: 'var(--text-xs)', marginTop: 4 }}>
+        <span>Best: {mmss(best.value)} on {format(new Date(best.date + 'T12:00'), 'd MMM yyyy')}</span>
+        <span>{points.length} {points.length === 1 ? 'run' : 'runs'}</span>
+      </div>
+      {points.length > 1 && Math.round(Math.abs(change) * 60) > 0 && (
+        <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-xs)', marginTop: 4 }}>
+          {mmss(Math.abs(change))} {change < 0 ? 'faster' : 'slower'} at the end of the period than at the start
+        </p>
+      )}
+      <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-xs)', marginTop: 4 }}>
+        Runs of 4.8 to 5.3 km, each time scaled to exactly 5 km.
+      </p>
+    </>
+  )
+}
+
 interface BarChartPanelProps {
   buckets: Array<{ label: string; value: number }>
   color: string
@@ -462,6 +519,31 @@ function BarChartPanel({ buckets, color, emptyMsg }: BarChartPanelProps) {
 }
 
 /** The target to measure against for the period, or null when none applies (a single month). */
+/** How much of the period has gone, from 0 (not started) to 1 (finished). */
+function elapsedShare(start: string, end: string): number {
+  const day = 24 * 60 * 60 * 1000
+  const from = new Date(start + 'T00:00').getTime()
+  const to = new Date(end + 'T00:00').getTime() + day
+  return Math.min(Math.max((Date.now() - from) / (to - from), 0), 1)
+}
+
+/**
+ * A stay-under goal (e.g. under 400 alcohol units) is achieved when the period ends under the limit.
+ * While it runs, it is on track if no more than the limit's share for the time gone has been used.
+ */
+function stayUnderStatus(current: number, limit: number, elapsed: number): {
+  status: 'achieved' | 'on-track' | 'above-pace' | 'over'
+  color: string
+  text: string
+} {
+  const fmt = (n: number) => String(Math.round(n * 10) / 10)
+  if (current > limit) return { status: 'over', color: 'var(--color-warning)', text: `Over the limit by ${fmt(current - limit)}` }
+  const left = fmt(limit - current)
+  if (elapsed >= 1) return { status: 'achieved', color: 'var(--color-accent)', text: `Achieved, ${left} under the limit` }
+  if (current <= limit * elapsed) return { status: 'on-track', color: 'var(--color-accent)', text: `On track, ${left} left` }
+  return { status: 'above-pace', color: 'var(--color-text-muted)', text: `${left} left, above the pace for the limit` }
+}
+
 function targetFor(g: YearlyGoal, mode: RangeMode, quarter: number): number | null {
   if (mode === 'year') return g.target
   if (mode === 'month') return null

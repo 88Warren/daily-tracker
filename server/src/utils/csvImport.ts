@@ -17,7 +17,7 @@ export type ImportKind = (typeof IMPORT_KINDS)[number]
 
 // The header row each kind needs. Optional columns are marked with "?".
 export const KIND_COLUMNS: Record<ImportKind, string[]> = {
-  running_walking: ['date', 'type', 'miles'],
+  running_walking: ['date', 'type', 'miles?', 'km?', 'time?'],
   books: ['title', 'author?', 'finish_date?', 'format?'],
   drink_free_days: ['date'],
   drinks: ['date', 'units'],
@@ -29,15 +29,18 @@ export const KIND_COLUMNS: Record<ImportKind, string[]> = {
 
 // Kinds whose value columns are all optional still need at least one of them
 const AT_LEAST_ONE: Partial<Record<ImportKind, string[]>> = {
+  running_walking: ['miles', 'km'],
   body_metrics: ['weight_kg', 'body_fat_pct'],
 }
 
 // Header names are matched after lower-casing and dropping spaces, underscores and brackets,
 // so "Weight (kg)", "weight_kg" and "Weight" all mean the same column.
 const ALIASES: Record<string, string[]> = {
-  date: ['date'],
-  type: ['type'],
-  miles: ['miles', 'distancemiles', 'distance'],
+  date: ['date', 'activitydate'],
+  type: ['type', 'activitytype'],
+  // A plain "Distance" header is not accepted: Strava writes km there, other apps miles
+  miles: ['miles', 'distancemiles', 'distancemi', 'mi'],
+  km: ['km', 'distancekm'],
   title: ['title'],
   author: ['author'],
   finish_date: ['finishdate', 'finisheddate', 'finished', 'finishedat', 'finishdata', 'datefinished'],
@@ -178,7 +181,7 @@ function readTable(kind: ImportKind, text: string): { rows: Row[]; notes: string
   if (oneOf && !oneOf.some((c) => c in index)) missing.push(oneOf.join(' or '))
   if (missing.length) {
     const found = (table[0] ?? []).map((h) => cleanCell(h)).filter(Boolean).join(', ') || 'nothing'
-    throw new ColumnError(`This file needs the columns ${KIND_COLUMNS[kind].map((c) => c.replace('?', '')).join(', ')}. Missing: ${missing.join(', ')}. Found: ${found}.`)
+    throw new ColumnError(`This file needs the columns ${describeColumns(kind)}. Missing: ${missing.join(', ')}. Found: ${found}.`)
   }
   const cellOf = (cells: string[], col: string) => (index[col] === undefined ? '' : cleanCell(cells[index[col]]))
   const body = table.slice(1)
@@ -195,6 +198,19 @@ function readTable(kind: ImportKind, text: string): { rows: Row[]; notes: string
     })),
     notes,
   }
+}
+
+/** "date, type, miles or km, time (optional)" */
+export function describeColumns(kind: ImportKind): string {
+  const oneOf = AT_LEAST_ONE[kind] ?? []
+  const parts: string[] = []
+  for (const spec of KIND_COLUMNS[kind]) {
+    const name = spec.replace('?', '')
+    if (oneOf.includes(name)) {
+      if (name === oneOf[0]) parts.push(oneOf.join(' or '))
+    } else parts.push(spec.endsWith('?') ? `${name} (optional)` : name)
+  }
+  return parts.join(', ')
 }
 
 /** Collects row problems and reports them as one warning per problem, listing the rows. */
@@ -221,7 +237,27 @@ function needDate(row: Row, problems: Problems): string | null {
 }
 
 // ── Kinds ─────────────────────────────────────────────────────────────────────
-export interface ActivityRow { date: string; type: string; km: number }
+export interface ActivityRow { date: string; type: string; km: number; minutes: number }
+
+/** "25:57" or "1:02:30" to minutes. Blank gives 0; anything else gives null. */
+export function parseDuration(raw: string): number | null {
+  const s = raw.trim()
+  if (!s) return 0
+  const m = s.match(/^(?:(\d+):)?(\d{1,2}):(\d{2})$/)
+  if (!m) return null
+  const [h, min, sec] = [Number(m[1] ?? 0), Number(m[2]), Number(m[3])]
+  if (sec > 59 || (m[1] !== undefined && min > 59)) return null
+  return Math.round((h * 60 + min + sec / 60) * 10000) / 10000
+}
+
+/** Minutes back to "25:57" or "1:02:30" (whole seconds). */
+export function formatDuration(minutes: number): string {
+  const total = Math.round(minutes * 60)
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const sec = String(total % 60).padStart(2, '0')
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`
+}
 export interface BookRow { title: string; author: string | null; finished_at: string | null; format: 'Book' | 'Audiobook' }
 export interface DrinkRow { date: string; units: number }
 export interface MetricRow { date: string; weight_kg: number | null; body_fat_pct: number | null }
@@ -243,9 +279,13 @@ export function parseRunningWalking(text: string): Parsed<ActivityRow> {
     const rawType = get('type').toLowerCase()
     const type = /^run/.test(rawType) ? 'Run' : /^walk/.test(rawType) ? 'Walk' : rawType ? titleCase(rawType) : ''
     if (!type) { problems.add('no type (use Run or Walk)', line); continue }
-    const miles = parseNumber(get('miles'))
-    if (miles === null || !Number.isFinite(miles) || miles <= 0) { problems.add('miles is not a number above 0', line); continue }
-    records.push({ date, type, km: Math.round(miles * KM_PER_MILE * 1000) / 1000 })
+    // km is used when the file has both, as it is the more precise of the two
+    const useKm = get('km') !== ''
+    const dist = parseNumber(useKm ? get('km') : get('miles'))
+    if (dist === null || !Number.isFinite(dist) || dist <= 0) { problems.add(`${useKm ? 'km' : 'miles'} is not a number above 0`, line); continue }
+    const minutes = parseDuration(get('time'))
+    if (minutes === null) { problems.add('time must look like 25:57 or 1:02:30', line); continue }
+    records.push({ date, type, km: Math.round((useKm ? dist : dist * KM_PER_MILE) * 1000) / 1000, minutes })
   }
   return { records, warnings: problems.list(table.notes) }
 }

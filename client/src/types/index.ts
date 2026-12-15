@@ -297,6 +297,8 @@ export interface TrendsResponse {
   distance_daily: TrendPoint[]
   lift_exercises: string[]
   lift_points: LiftPoint[]
+  /** Timed runs of 4.8 to 5.3 km; value is the time in minutes scaled to exactly 5 km */
+  run_5k_points: Array<{ date: string; km: number; minutes: number; value: number }>
 }
 
 // ── API response shapes ───────────────────────────────────────────────────────

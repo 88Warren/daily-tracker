@@ -3,7 +3,7 @@ import app from '../index'
 import { getDb } from '../db/database'
 import { buildExportFiles } from './export'
 import {
-  parseDate, parseRunningWalking, parseBooks, parseBodyMetrics, parseParkruns, parseWorkoutSets, ColumnError,
+  parseDate, parseDuration, formatDuration, parseRunningWalking, parseBooks, parseBodyMetrics, parseParkruns, parseWorkoutSets, ColumnError,
 } from '../utils/csvImport'
 
 // All test rows use 2031 dates (and "ZZ Test" book titles) so cleanup cannot touch anything else
@@ -59,11 +59,30 @@ describe('csv parsers', () => {
     ])
   })
 
+  it('running and walking: km or miles, with an optional run time', () => {
+    const { records, warnings } = parseRunningWalking('date,type,km,time\n2031-01-01,Run,5.08,25:36\n2031-01-02,Walk,3.6,\n2031-01-03,Run,10.2,1:00:57\n2031-01-04,Run,5,26.5')
+    expect(records).toEqual([
+      { date: '2031-01-01', type: 'Run', km: 5.08, minutes: 25.6 },
+      { date: '2031-01-02', type: 'Walk', km: 3.6, minutes: 0 },
+      { date: '2031-01-03', type: 'Run', km: 10.2, minutes: 60.95 },
+    ])
+    expect(warnings).toEqual(['1 row(s) skipped, time must look like 25:57 or 1:02:30 (row 5)'])
+  })
+
+  it('does not guess the unit of a plain "Distance" column', () => {
+    expect(() => parseRunningWalking('Activity Date,Activity Type,Distance\n2031-01-01,Run,5')).toThrow('This file needs the columns date, type, miles or km, time (optional). Missing: miles or km. Found: Activity Date, Activity Type, Distance.')
+  })
+
+  it('durations read and write as m:ss or h:mm:ss', () => {
+    expect([parseDuration(''), parseDuration('25:57'), parseDuration('1:02:30'), parseDuration('68:05'), parseDuration('1:75:00'), parseDuration('25')]).toEqual([0, 25.95, 62.5, 68.0833, null, null])
+    expect([formatDuration(25.95), formatDuration(62.5), formatDuration(27.7167), formatDuration(5)]).toEqual(['25:57', '1:02:30', '27:43', '5:00'])
+  })
+
   it('reports skipped rows with their row numbers', () => {
     const { records, warnings } = parseRunningWalking('date,type,miles\n2031-01-01,Run,3.1\nbad,Run,2\n2031-01-02,Walk,\n2031-01-03,walking,2')
     expect(records).toEqual([
-      { date: '2031-01-01', type: 'Run', km: 4.989 },
-      { date: '2031-01-03', type: 'Walk', km: 3.219 },
+      { date: '2031-01-01', type: 'Run', km: 4.989, minutes: 0 },
+      { date: '2031-01-03', type: 'Walk', km: 3.219, minutes: 0 },
     ])
     expect(warnings).toEqual([
       '1 row(s) skipped, unreadable date (use YYYY-MM-DD or DD/MM/YYYY) (row 3)',
@@ -73,7 +92,7 @@ describe('csv parsers', () => {
 
   it('names the missing columns when the file is for a different habit', () => {
     expect(() => parseWorkoutSets('date,type,miles\n2031-01-01,Run,3')).toThrow(ColumnError)
-    expect(() => parseWorkoutSets('date,type,miles\n2031-01-01,Run,3')).toThrow(/Missing: exercise, reps\. Found: date, type, miles/)
+    expect(() => parseWorkoutSets('date,type,miles\n2031-01-01,Run,3')).toThrow('This file needs the columns date, exercise, kg (optional), reps. Missing: exercise, reps. Found: date, type, miles.')
   })
 
   it('books: format defaults to Book, no finish date means still reading, formula guard is undone', () => {
@@ -108,6 +127,31 @@ describe('POST /api/import/:kind', () => {
     const again = await post('running_walking', csv)
     expect(again.body).toMatchObject({ counts: { runs: 0, walks: 0, already_in_app: 3 }, saved: false })
     expect(n()).toBe(3)
+  })
+
+  it('running and walking with replace: swaps the app rows on each date and type in the file, nothing else', async () => {
+    getDb().prepare(`
+      INSERT INTO activity_entries (date, type, km, minutes) VALUES
+        ('2031-01-01', 'Walk', 3.219, 0), ('2031-01-01', 'Run', 4.828, 0), ('2031-01-02', 'Walk', 1.609, 0)
+    `).run()
+    const csv = 'date,type,km,time\n2031-01-01,Walk,2.1,\n2031-01-01,Walk,1.5,\n2031-01-03,Run,5.05,25:30'
+    const send = (dryRun: boolean) => request(app).post('/api/import/running_walking').send({ text: csv, dryRun, replace: true })
+    const dry = await send(true)
+    expect(dry.body).toMatchObject({ counts: { runs: 1, walks: 2, other_activities: 0, replaced_in_app: 1 }, saved: false })
+    const rows = () => getDb().prepare("SELECT date, type, km, minutes FROM activity_entries WHERE date LIKE '2031-%' ORDER BY date, type, km").all()
+    expect(rows()).toHaveLength(3)
+    expect((await send(false)).body.saved).toBe(true)
+    const after = [
+      { date: '2031-01-01', type: 'Run', km: 4.828, minutes: 0 },
+      { date: '2031-01-01', type: 'Walk', km: 1.5, minutes: 0 },
+      { date: '2031-01-01', type: 'Walk', km: 2.1, minutes: 0 },
+      { date: '2031-01-02', type: 'Walk', km: 1.609, minutes: 0 },
+      { date: '2031-01-03', type: 'Run', km: 5.05, minutes: 25.5 },
+    ]
+    expect(rows()).toEqual(after)
+    // Importing the same file again leaves the same rows
+    expect((await send(false)).body.counts.replaced_in_app).toBe(3)
+    expect(rows()).toEqual(after)
   })
 
   it('workout sets: identical sets in a day are kept as separate sets, blank kg is bodyweight', async () => {
@@ -172,7 +216,7 @@ describe('POST /api/import/:kind', () => {
     expect((await post('drinks', '  ')).status).toBe(400)
     const wrong = await post('body_metrics', 'date,type,miles\n2031-01-01,Run,3')
     expect(wrong.status).toBe(400)
-    expect(wrong.body.error).toMatch(/needs the columns date, weight_kg, body_fat_pct\. Missing: weight_kg or body_fat_pct/)
+    expect(wrong.body.error).toBe('This file needs the columns date, weight_kg or body_fat_pct. Missing: weight_kg or body_fat_pct. Found: date, type, miles.')
     const mixed = await post('drinks', 'date,units\n31/12/2031,1\n12/30/2031,2')
     expect(mixed.status).toBe(400)
     expect(mixed.body.error).toMatch(/mixes day-first/)
@@ -183,7 +227,7 @@ describe('export and import round trip', () => {
   it('every standard file from the export imports back to the same data', async () => {
     const db = getDb()
     // The app stores km to 3 decimal places; those survive the miles round trip exactly
-    db.prepare("INSERT INTO activity_entries (date, type, km, minutes) VALUES ('2031-06-01', 'Run', 8.047, 0), ('2031-06-02', 'Walk', 3.219, 0)").run()
+    db.prepare("INSERT INTO activity_entries (date, type, km, minutes) VALUES ('2031-06-01', 'Run', 8.047, 27.7167), ('2031-06-02', 'Walk', 3.219, 0)").run()
     db.prepare("INSERT INTO drink_entries (date, name, ml, abv, units) VALUES ('2031-06-03', 'Wine', 0, 0, 2.5)").run()
     db.prepare("INSERT INTO habit_logs (date, habit_key, value) VALUES ('2031-06-04', 'drink_free', 1), ('2031-06-05', 'weights_session', 1)").run()
     db.prepare("INSERT INTO body_metrics (date, weight_kg, body_fat_pct) VALUES ('2031-06-06', 62.1, 13.9), ('2031-06-07', 63, NULL)").run()
@@ -192,7 +236,7 @@ describe('export and import round trip', () => {
     db.prepare("INSERT INTO books (title, author, format, status, finished_at) VALUES ('ZZ Test Audio, Vol 1', 'Someone', 'Audiobook', 'Finished', '2031-06-20')").run()
 
     const snapshot = () => ({
-      activities: db.prepare("SELECT date, type, km FROM activity_entries WHERE date LIKE '2031-%' ORDER BY date, type").all(),
+      activities: db.prepare("SELECT date, type, km, minutes FROM activity_entries WHERE date LIKE '2031-%' ORDER BY date, type").all(),
       drinks: db.prepare("SELECT date, units FROM drink_entries WHERE date LIKE '2031-%' ORDER BY date").all(),
       habits: db.prepare("SELECT date, habit_key, value FROM habit_logs WHERE date LIKE '2031-%' ORDER BY date, habit_key").all(),
       metrics: db.prepare("SELECT date, weight_kg, body_fat_pct FROM body_metrics WHERE date LIKE '2031-%' ORDER BY date").all(),

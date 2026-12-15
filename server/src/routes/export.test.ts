@@ -42,7 +42,7 @@ describe('GET /api/export', () => {
     const zip = res.body as Buffer
     const text = (name: string) => readZipEntry(zip, name)?.toString('utf8') ?? null
 
-    expect(text('running_walking.csv')).toBe('\uFEFFdate,type,miles\r\n2031-05-01,Run,5\r\n')
+    expect(text('running_walking.csv')).toBe('\uFEFFdate,type,miles,time\r\n2031-05-01,Run,5,40:00\r\n')
     expect(text('alcohol_drinks.csv')).toBe('\uFEFFdate,units\r\n2031-05-01,2.5\r\n')
     expect(text('alcohol_drink_free_days.csv')).toContain('2031-05-01')
     expect(text('parkruns.csv')).toContain('2031-05-01,Tourist,Newport,26:10')

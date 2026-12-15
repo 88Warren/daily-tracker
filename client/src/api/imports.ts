@@ -20,7 +20,8 @@ export interface ImportSummary {
   saved: boolean
 }
 
-export async function runImport(source: ImportSource, text: string, dryRun: boolean): Promise<ImportSummary> {
-  const res = await api.post<ImportSummary>(`/import/${source}`, { text, dryRun })
+// replace (running and walking only): the file's activities replace the app's on the same date and type
+export async function runImport(source: ImportSource, text: string, dryRun: boolean, replace = false): Promise<ImportSummary> {
+  const res = await api.post<ImportSummary>(`/import/${source}`, { text, dryRun, replace })
   return res.data
 }

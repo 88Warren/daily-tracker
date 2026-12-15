@@ -50,10 +50,33 @@ function rowsOnDates<T>(db: Database, sql: string, dates: string[]): T[] {
 
 const r2 = (n: number) => Math.round(n * 100) / 100
 
-function planFor(db: Database, kind: ImportKind, text: string): Plan {
+interface PlanOptions {
+  /** Running and walking only: activities in the app on the same date and type are replaced by the file's */
+  replace: boolean
+}
+
+function planFor(db: Database, kind: ImportKind, text: string, opts: PlanOptions): Plan {
   switch (kind) {
     case 'running_walking': {
       const { records, warnings } = parseRunningWalking(text)
+      if (opts.replace) {
+        // Each date and type in the file is taken as the full record for that day, e.g. a more precise
+        // copy from another app. What the app has for it is removed; other days are untouched.
+        const pairs = [...new Set(records.map((r) => `${r.date}|${r.type}`))].map((k) => k.split('|') as [string, string])
+        const count = db.prepare('SELECT COUNT(*) AS n FROM activity_entries WHERE date = ? AND type = ?')
+        const replaced = pairs.reduce((n, [d, t]) => n + (count.get(d, t) as { n: number }).n, 0)
+        return {
+          counts: { runs: records.filter((r) => r.type === 'Run').length, walks: records.filter((r) => r.type === 'Walk').length, other_activities: records.filter((r) => r.type !== 'Run' && r.type !== 'Walk').length, replaced_in_app: replaced },
+          dates: records.map((r) => r.date),
+          warnings,
+          write: () => {
+            const del = db.prepare('DELETE FROM activity_entries WHERE date = ? AND type = ?')
+            for (const [d, t] of pairs) del.run(d, t)
+            const ins = db.prepare('INSERT INTO activity_entries (date, type, km, minutes, source) VALUES (?, ?, ?, ?, ?)')
+            for (const r of records) ins.run(r.date, r.type, r.km, r.minutes, SOURCE)
+          },
+        }
+      }
       const key = (r: { date: string; type: string; km: number }) => `${r.date}|${r.type.toLowerCase()}|${r2(r.km / KM_PER_MILE)}`
       const existing = rowsOnDates<{ date: string; type: string; km: number }>(db, 'SELECT date, type, km FROM activity_entries WHERE date = ?', records.map((r) => r.date))
       const { fresh, already } = splitNew(records, existing.map(key), key)
@@ -62,8 +85,8 @@ function planFor(db: Database, kind: ImportKind, text: string): Plan {
         dates: fresh.map((r) => r.date),
         warnings,
         write: () => {
-          const ins = db.prepare('INSERT INTO activity_entries (date, type, km, minutes, source) VALUES (?, ?, ?, 0, ?)')
-          for (const r of fresh) ins.run(r.date, r.type, r.km, SOURCE)
+          const ins = db.prepare('INSERT INTO activity_entries (date, type, km, minutes, source) VALUES (?, ?, ?, ?, ?)')
+          for (const r of fresh) ins.run(r.date, r.type, r.km, r.minutes, SOURCE)
         },
       }
     }
@@ -209,7 +232,8 @@ function planFor(db: Database, kind: ImportKind, text: string): Plan {
   }
 }
 
-// POST /api/import/:kind — body { text, dryRun? }, text is a CSV file in the standard format for that kind.
+// POST /api/import/:kind — body { text, dryRun?, replace? }, text is a CSV file in the standard format for that kind.
+// replace (running_walking only) swaps what the app has on each date and type in the file for the file's rows.
 // dryRun reports what would be added without writing. Rows already in the app are skipped, so re-importing is safe.
 router.post('/:kind', (req: Request, res: Response) => {
   const kind = String(req.params.kind) as ImportKind
@@ -217,7 +241,7 @@ router.post('/:kind', (req: Request, res: Response) => {
     res.status(404).json({ error: `Unknown import. Use one of: ${IMPORT_KINDS.join(', ')}` })
     return
   }
-  const body = req.body as { text?: unknown; dryRun?: unknown }
+  const body = req.body as { text?: unknown; dryRun?: unknown; replace?: unknown }
   if (typeof body?.text !== 'string' || !body.text.trim()) {
     res.status(400).json({ error: 'text is required' })
     return
@@ -226,7 +250,7 @@ router.post('/:kind', (req: Request, res: Response) => {
   const db = getDb()
   let plan: Plan
   try {
-    plan = planFor(db, kind, body.text)
+    plan = planFor(db, kind, body.text, { replace: kind === 'running_walking' && body.replace === true })
   } catch (err) {
     if (err instanceof ColumnError) {
       res.status(400).json({ error: err.message })
@@ -234,7 +258,7 @@ router.post('/:kind', (req: Request, res: Response) => {
     }
     throw err
   }
-  const toAdd = Object.entries(plan.counts).some(([k, n]) => k !== 'already_in_app' && k !== 'total_units' && n > 0)
+  const toAdd = Object.entries(plan.counts).some(([k, n]) => k !== 'already_in_app' && k !== 'total_units' && k !== 'replaced_in_app' && n > 0)
   if (!dryRun && toAdd) db.transaction(plan.write)()
   res.json({ source: kind, counts: plan.counts, ...range(plan.dates), warnings: plan.warnings, saved: !dryRun && toAdd })
 })

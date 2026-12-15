@@ -3,6 +3,11 @@ import { getDb } from '../db/database'
 
 const router = Router()
 
+// A run counts as a 5K when its distance is in this range
+const FIVE_K_KM = 5
+const FIVE_K_MIN_KM = 4.8
+const FIVE_K_MAX_KM = 5.3
+
 // GET /api/trends?start=2025-01-01&end=2025-01-31
 // Returns everything the Trends page needs in one call.
 router.get('/', (req: Request, res: Response) => {
@@ -84,6 +89,16 @@ router.get('/', (req: Request, res: Response) => {
     ORDER BY date
   `).all(start, end) as Array<{ date: string; exercise: string; value: number; reps: number }>
 
+  // ── 5K run times ──────────────────────────────────────────────────────────
+  // Runs close to 5 km that have a time. GPS distances vary (a parkrun reads 4.9 to 5.2 km), so each
+  // time is scaled to exactly 5 km to compare like with like. value is minutes.
+  const run5kPoints = db.prepare(`
+    SELECT date, km, minutes, minutes * ${FIVE_K_KM} / km AS value
+    FROM activity_entries
+    WHERE type = 'Run' AND minutes > 0 AND km >= ${FIVE_K_MIN_KM} AND km <= ${FIVE_K_MAX_KM} AND date >= ? AND date <= ?
+    ORDER BY date, id
+  `).all(start, end) as Array<{ date: string; km: number; minutes: number; value: number }>
+
   res.json({
     start,
     end,
@@ -97,6 +112,7 @@ router.get('/', (req: Request, res: Response) => {
     distance_daily:   distanceDaily,
     lift_exercises:   liftExercises.map((r) => r.exercise),
     lift_points:      liftPoints,
+    run_5k_points:    run5kPoints,
   })
 })
 

@@ -59,7 +59,7 @@ Past data can be added one entry at a time, pasted from notes, or imported from 
 
 | Habit | Columns |
 |---|---|
-| Running and walking | `date, type, miles` (type is Run or Walk) |
+| Running and walking | `date, type, miles` or `km`, `time` (optional, e.g. `25:57`; feeds the 5K times chart) |
 | Books | `title, author, finish_date, format` (Book or Audiobook) |
 | Drink-free days | `date` |
 | Alcoholic drinks | `date, units` |
@@ -68,7 +68,7 @@ Past data can be added one entry at a time, pasted from notes, or imported from 
 | Weights sessions | `date` |
 | Workout sets | `date, exercise, kg, reps` (blank kg is bodyweight) |
 
-Dates can be `2026-06-29` or `29/06/2026`. A file saved by a spreadsheet set to US English (`12/31/2026`) is detected from its dates and read month first; a file mixing both styles is refused. Rows already in the app are skipped, so a file can be imported twice safely. The export on the Settings page (a zip of CSVs) writes these 8 files in the same format, so an export from one copy of the app imports straight into another.
+Dates can be `2026-06-29` or `29/06/2026`. A file saved by a spreadsheet set to US English (`12/31/2026`) is detected from its dates and read month first; a file mixing both styles is refused. Rows already in the app are skipped, so a file can be imported twice safely. For running and walking there is also a "Replace what the app has on the same days" option: for each date and type in the file, the app's entries are swapped for the file's (for example a precise Strava export over rounded entries). Other days are not changed. The export on the Settings page (a zip of CSVs) writes these 8 files in the same format, so an export from one copy of the app imports straight into another.
 
 Tracker data is stored in the server's SQLite database. The `/api/daily-log` endpoint reads all tracker records, and `PUT /api/daily-log/:key` saves a date, `settings`, or `books` record.
 

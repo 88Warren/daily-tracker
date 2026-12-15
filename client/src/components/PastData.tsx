@@ -720,7 +720,7 @@ function PasteFromNotes() {
 // Import a CSV file in the standard format for one habit
 // ---------------------------------------------------------------------------
 const IMPORT_SOURCES: Array<{ key: ImportSource; label: string; columns: string; hint: string }> = [
-  { key: 'running_walking', label: 'Running & walking', columns: 'date, type, miles', hint: 'type is Run or Walk.' },
+  { key: 'running_walking', label: 'Running & walking', columns: 'date, type, miles or km, time (optional)', hint: 'type is Run or Walk. time is how long it took, e.g. 25:57 or 1:02:30; it feeds the 5K times chart.' },
   { key: 'books', label: 'Books', columns: 'title, author, finish_date, format', hint: 'format is Book or Audiobook (blank means Book). A blank finish date adds it as still reading.' },
   { key: 'drink_free_days', label: 'Drink-free days', columns: 'date', hint: 'One drink-free day per row. Days with drinks logged are skipped.' },
   { key: 'drinks', label: 'Alcoholic drinks', columns: 'date, units', hint: 'One row per drink, or one per day with the total.' },
@@ -748,6 +748,7 @@ const COUNT_LABELS: Record<string, string> = {
   workout_days: 'workout days',
   exercises: 'different exercises',
   already_in_app: 'already in the app (skipped)',
+  replaced_in_app: 'in the app on those days, to be replaced',
 }
 
 function ImportFile() {
@@ -757,10 +758,12 @@ function ImportFile() {
   const [summary, setSummary] = useState<ImportSummary | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [replace, setReplace] = useState(false)
   const current = IMPORT_SOURCES.find((s) => s.key === source)!
 
   function reset(next: ImportSource) {
     setSource(next)
+    setReplace(false)
     setText('')
     setFileName('')
     setSummary(null)
@@ -780,7 +783,7 @@ function ImportFile() {
     setBusy(true)
     setError('')
     try {
-      setSummary(await runImport(source, text, dryRun))
+      setSummary(await runImport(source, text, dryRun, source === 'running_walking' && replace))
     } catch (err) {
       // The server explains a column mismatch ("This file needs the columns ...")
       const message = (err as { response?: { data?: { error?: string } } }).response?.data?.error
@@ -812,6 +815,23 @@ function ImportFile() {
         {fileName || 'CSV file'}
         <input key={source} type="file" accept=".csv,text/csv" onChange={onFile} style={{ display: 'block', marginTop: 6 }} />
       </label>
+
+      {source === 'running_walking' && (
+        <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', margin: '10px 0 0', fontSize: 'var(--text-sm)', color: 'var(--color-text-primary)', cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={replace}
+            onChange={(e) => { setReplace(e.target.checked); setSummary(null) }}
+            style={{ marginTop: 3 }}
+          />
+          <span>
+            Replace what the app has on the same days
+            <span style={{ display: 'block', color: 'var(--color-text-muted)' }}>
+              For each date and type (run or walk) in the file, the app's entries are removed and the file's added. Use it for a more precise copy, e.g. a Strava export over rounded entries. Other days are not changed.
+            </span>
+          </span>
+        </label>
+      )}
 
       <button
         type="button"
