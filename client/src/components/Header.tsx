@@ -87,7 +87,9 @@ export function Header() {
                 key={to}
                 to={to}
                 style={{
-                  flex: 1,
+                  // Start from each label's own width and share the spare space equally, so every label
+                  // has the same gap either side (equal slots left "Settings" closer to the edge than "Today")
+                  flex: '1 1 auto',
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
