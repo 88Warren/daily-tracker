@@ -94,14 +94,45 @@ function validIso(y: number, m: number, d: number): string | null {
   return dt.toISOString().slice(0, 10)
 }
 
-/** 2026-06-29, or day first: 29/06/2026, 29/06/26, 29.06.2026, 29-06-2026. */
-export function parseDate(raw: string): string | null {
+export type DateOrder = 'day-first' | 'month-first'
+
+const SHORT_DATE = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})$/
+
+/**
+ * 2026-06-29, or a short date: day first (29/06/2026, 29/06/26, 29.06.2026, 29-06-2026) by default,
+ * or month first (06/29/26) when the file was saved that way by a US-format spreadsheet.
+ */
+export function parseDate(raw: string, order: DateOrder = 'day-first'): string | null {
   const s = raw.trim()
   let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)
   if (m) return validIso(Number(m[1]), Number(m[2]), Number(m[3]))
-  m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})$/)
-  if (m) return validIso(m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]), Number(m[2]), Number(m[1]))
-  return null
+  m = s.match(SHORT_DATE)
+  if (!m) return null
+  const year = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])
+  const [day, month] = order === 'day-first' ? [m[1], m[2]] : [m[2], m[1]]
+  return validIso(year, Number(month), Number(day))
+}
+
+/**
+ * Works out whether a file's short dates are day first or month first. Spreadsheet apps set to US English
+ * save dates as 12/31/25, so the order is decided for the whole file: a first number above 12 means day
+ * first, a second number above 12 means month first. Files using only YYYY-MM-DD need neither.
+ */
+export function detectDateOrder(raws: string[]): { order: DateOrder; ambiguous: boolean } {
+  let dayFirst = false
+  let monthFirst = false
+  let short = false
+  for (const raw of raws) {
+    const m = raw.trim().match(SHORT_DATE)
+    if (!m) continue
+    short = true
+    if (Number(m[1]) > 12) dayFirst = true
+    if (Number(m[2]) > 12) monthFirst = true
+  }
+  if (dayFirst && monthFirst) {
+    throw new ColumnError('This file mixes day-first (31/12/2025) and month-first (12/31/2025) dates, so it cannot be read safely. Use one style throughout, ideally YYYY-MM-DD.')
+  }
+  return { order: monthFirst ? 'month-first' : 'day-first', ambiguous: short && !dayFirst && !monthFirst }
 }
 
 /** A number, ignoring a trailing unit ("62.1kg", "13.9%", "3.1 mi"). Blank gives null. */
@@ -118,10 +149,21 @@ export interface Parsed<T> {
   warnings: string[]
 }
 
+/** The file cannot be read as this kind: wrong columns, or dates that could mean two things. */
 export class ColumnError extends Error {}
 
-/** Finds each column of the kind in the header row. Throws ColumnError when a required one is missing. */
-function readTable(kind: ImportKind, text: string): { rows: Array<{ line: number; get: (col: string) => string }> } {
+interface Row {
+  line: number
+  get: (col: string) => string
+  /** A date column read with the file's date order. Blank or unreadable gives null. */
+  dateOf: (col: string) => string | null
+}
+
+/**
+ * Finds each column of the kind in the header row and works out the file's date order.
+ * Throws ColumnError when a required column is missing or the dates mix both orders.
+ */
+function readTable(kind: ImportKind, text: string): { rows: Row[]; notes: string[] } {
   const table = parseCsv(text)
   const header = (table[0] ?? []).map((h) => normHeader(cleanCell(h)))
   const index: Record<string, number> = {}
@@ -138,11 +180,20 @@ function readTable(kind: ImportKind, text: string): { rows: Array<{ line: number
     const found = (table[0] ?? []).map((h) => cleanCell(h)).filter(Boolean).join(', ') || 'nothing'
     throw new ColumnError(`This file needs the columns ${KIND_COLUMNS[kind].map((c) => c.replace('?', '')).join(', ')}. Missing: ${missing.join(', ')}. Found: ${found}.`)
   }
+  const cellOf = (cells: string[], col: string) => (index[col] === undefined ? '' : cleanCell(cells[index[col]]))
+  const body = table.slice(1)
+  const dateCols = ['date', 'finish_date'].filter((c) => c in index)
+  const { order, ambiguous } = detectDateOrder(body.flatMap((cells) => dateCols.map((c) => cellOf(cells, c))))
+  const notes: string[] = []
+  if (order === 'month-first') notes.push('Dates were read as month first (MM/DD/YYYY), the way a US-format spreadsheet saves them.')
+  else if (ambiguous) notes.push('Dates like 01/02/2026 could be day or month first; they were read as day first (DD/MM/YYYY). Check the date range before importing.')
   return {
-    rows: table.slice(1).map((cells, i) => ({
+    rows: body.map((cells, i) => ({
       line: i + 2,
-      get: (col: string) => (index[col] === undefined ? '' : cleanCell(cells[index[col]])),
+      get: (col: string) => cellOf(cells, col),
+      dateOf: (col: string) => parseDate(cellOf(cells, col), order),
     })),
+    notes,
   }
 }
 
@@ -154,19 +205,18 @@ class Problems {
     list.push(line)
     this.byReason.set(reason, list)
   }
-  list(): string[] {
-    return [...this.byReason].map(([reason, lines]) => {
+  list(notes: string[] = []): string[] {
+    return [...notes, ...[...this.byReason].map(([reason, lines]) => {
       const shown = lines.slice(0, 10).join(', ') + (lines.length > 10 ? ` and ${lines.length - 10} more` : '')
       return `${lines.length} row(s) skipped, ${reason} (row ${shown})`
-    })
+    })]
   }
 }
 
 /** Reads the date column; records a problem and returns null when it is missing or unreadable. */
-function needDate(get: (c: string) => string, line: number, problems: Problems): string | null {
-  const raw = get('date')
-  const date = parseDate(raw)
-  if (!date) problems.add(raw ? `unreadable date (use YYYY-MM-DD or DD/MM/YYYY)` : 'no date', line)
+function needDate(row: Row, problems: Problems): string | null {
+  const date = row.dateOf('date')
+  if (!date) problems.add(row.get('date') ? `unreadable date (use YYYY-MM-DD or DD/MM/YYYY)` : 'no date', row.line)
   return date
 }
 
@@ -185,8 +235,10 @@ function titleCase(s: string): string {
 export function parseRunningWalking(text: string): Parsed<ActivityRow> {
   const records: ActivityRow[] = []
   const problems = new Problems()
-  for (const { line, get } of readTable('running_walking', text).rows) {
-    const date = needDate(get, line, problems)
+  const table = readTable('running_walking', text)
+  for (const row of table.rows) {
+    const { line, get } = row
+    const date = needDate(row, problems)
     if (!date) continue
     const rawType = get('type').toLowerCase()
     const type = /^run/.test(rawType) ? 'Run' : /^walk/.test(rawType) ? 'Walk' : rawType ? titleCase(rawType) : ''
@@ -195,60 +247,67 @@ export function parseRunningWalking(text: string): Parsed<ActivityRow> {
     if (miles === null || !Number.isFinite(miles) || miles <= 0) { problems.add('miles is not a number above 0', line); continue }
     records.push({ date, type, km: Math.round(miles * KM_PER_MILE * 1000) / 1000 })
   }
-  return { records, warnings: problems.list() }
+  return { records, warnings: problems.list(table.notes) }
 }
 
 export function parseBooks(text: string): Parsed<BookRow> {
   const records: BookRow[] = []
   const problems = new Problems()
   const seen = new Set<string>()
-  for (const { line, get } of readTable('books', text).rows) {
+  const table = readTable('books', text)
+  for (const row of table.rows) {
+    const { line, get } = row
     const title = get('title')
     if (!title) { problems.add('no title', line); continue }
     const rawFormat = get('format').toLowerCase()
     if (rawFormat && !/^(book|audio ?book)s?$/.test(rawFormat)) { problems.add('format must be Book or Audiobook', line); continue }
     const format = rawFormat.startsWith('audio') ? 'Audiobook' : 'Book'
     const rawFinish = get('finish_date')
-    const finished_at = rawFinish ? parseDate(rawFinish) : null
+    const finished_at = rawFinish ? row.dateOf('finish_date') : null
     if (rawFinish && !finished_at) { problems.add('unreadable finish date (use YYYY-MM-DD or DD/MM/YYYY)', line); continue }
     const key = `${title.toLowerCase()}|${format}`
     if (seen.has(key)) { problems.add('the same title is in the file twice', line); continue }
     seen.add(key)
     records.push({ title, author: get('author') || null, finished_at, format })
   }
-  return { records, warnings: problems.list() }
+  return { records, warnings: problems.list(table.notes) }
 }
 
 /** Drink-free days and weights sessions: one date per row. */
 export function parseDates(kind: 'drink_free_days' | 'weights_sessions', text: string): Parsed<string> {
   const records = new Set<string>()
   const problems = new Problems()
-  for (const { line, get } of readTable(kind, text).rows) {
-    const date = needDate(get, line, problems)
+  const table = readTable(kind, text)
+  for (const row of table.rows) {
+    const date = needDate(row, problems)
     if (date) records.add(date)
   }
-  return { records: [...records].sort(), warnings: problems.list() }
+  return { records: [...records].sort(), warnings: problems.list(table.notes) }
 }
 
 export function parseDrinks(text: string): Parsed<DrinkRow> {
   const records: DrinkRow[] = []
   const problems = new Problems()
-  for (const { line, get } of readTable('drinks', text).rows) {
-    const date = needDate(get, line, problems)
+  const table = readTable('drinks', text)
+  for (const row of table.rows) {
+    const { line, get } = row
+    const date = needDate(row, problems)
     if (!date) continue
     const units = parseNumber(get('units'))
     if (units === null || !Number.isFinite(units) || units <= 0) { problems.add('units is not a number above 0', line); continue }
     records.push({ date, units })
   }
-  return { records, warnings: problems.list() }
+  return { records, warnings: problems.list(table.notes) }
 }
 
 export function parseBodyMetrics(text: string): Parsed<MetricRow> {
   const records: MetricRow[] = []
   const problems = new Problems()
   const seen = new Set<string>()
-  for (const { line, get } of readTable('body_metrics', text).rows) {
-    const date = needDate(get, line, problems)
+  const table = readTable('body_metrics', text)
+  for (const row of table.rows) {
+    const { line, get } = row
+    const date = needDate(row, problems)
     if (!date) continue
     const weight = parseNumber(get('weight_kg'))
     const bf = parseNumber(get('body_fat_pct'))
@@ -260,14 +319,16 @@ export function parseBodyMetrics(text: string): Parsed<MetricRow> {
     seen.add(date)
     records.push({ date, weight_kg: weight, body_fat_pct: bf })
   }
-  return { records, warnings: problems.list() }
+  return { records, warnings: problems.list(table.notes) }
 }
 
 export function parseParkruns(text: string): Parsed<ParkrunRow> {
   const records: ParkrunRow[] = []
   const problems = new Problems()
-  for (const { line, get } of readTable('parkruns', text).rows) {
-    const date = needDate(get, line, problems)
+  const table = readTable('parkruns', text)
+  for (const row of table.rows) {
+    const { line, get } = row
+    const date = needDate(row, problems)
     if (!date) continue
     const rawType = get('type').toLowerCase()
     const kind = rawType.startsWith('trelai') ? 'trelai' : rawType.startsWith('tourist') ? 'tourist' : null
@@ -278,14 +339,16 @@ export function parseParkruns(text: string): Parsed<ParkrunRow> {
     if (time && !/^\d{1,2}:\d{2}(:\d{2})?$/.test(time)) { problems.add('time must look like 25:57', line); continue }
     records.push({ date, kind, event, time })
   }
-  return { records, warnings: problems.list() }
+  return { records, warnings: problems.list(table.notes) }
 }
 
 export function parseWorkoutSets(text: string): Parsed<SetRow> {
   const records: SetRow[] = []
   const problems = new Problems()
-  for (const { line, get } of readTable('workout_sets', text).rows) {
-    const date = needDate(get, line, problems)
+  const table = readTable('workout_sets', text)
+  for (const row of table.rows) {
+    const { line, get } = row
+    const date = needDate(row, problems)
     if (!date) continue
     const exercise = get('exercise')
     if (!exercise) { problems.add('no exercise', line); continue }
@@ -295,5 +358,5 @@ export function parseWorkoutSets(text: string): Parsed<SetRow> {
     if (reps === null || !Number.isInteger(reps) || reps <= 0) { problems.add('reps is not a whole number above 0', line); continue }
     records.push({ date, exercise, kg, reps })
   }
-  return { records, warnings: problems.list() }
+  return { records, warnings: problems.list(table.notes) }
 }

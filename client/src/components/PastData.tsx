@@ -805,7 +805,7 @@ function ImportFile() {
         Columns: <b>{current.columns}</b>
       </p>
       <p style={{ margin: '0 0 8px', fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>
-        {current.hint} Dates can be 2026-06-29 or 29/06/2026. Rows already in the app are skipped, so importing a file twice is safe.
+        {current.hint} Dates can be 2026-06-29 or 29/06/2026; a file saved by a US-format spreadsheet (12/31/2026) is spotted and read correctly. Rows already in the app are skipped, so importing a file twice is safe.
       </p>
 
       <label style={{ ...labelStyle, display: 'block' }}>

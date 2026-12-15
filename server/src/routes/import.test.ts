@@ -32,6 +32,24 @@ describe('csv parsers', () => {
     expect(parseDate('June 29')).toBeNull()
   })
 
+  it('reads a file saved by a US-format spreadsheet (12/31/25) as month first, for the whole file', () => {
+    const { records, warnings } = parseRunningWalking('date,type,miles\n12/31/25,Walk,2\n1/9/26,Run,3')
+    expect(records.map((r) => r.date)).toEqual(['2025-12-31', '2026-01-09'])
+    expect(warnings).toEqual(['Dates were read as month first (MM/DD/YYYY), the way a US-format spreadsheet saves them.'])
+  })
+
+  it('reads a UK file (31/12/25) as day first, and says so when every date could be either', () => {
+    expect(parseRunningWalking('date,type,miles\n31/12/25,Walk,2\n9/1/26,Run,3').records.map((r) => r.date)).toEqual(['2025-12-31', '2026-01-09'])
+    const { records, warnings } = parseRunningWalking('date,type,miles\n01/02/2026,Walk,2')
+    expect(records[0].date).toBe('2026-02-01')
+    expect(warnings[0]).toMatch(/^Dates like 01\/02\/2026 could be day or month first; they were read as day first/)
+    expect(parseRunningWalking('date,type,miles\n2026-01-02,Walk,2').warnings).toEqual([])
+  })
+
+  it('refuses a file that mixes day-first and month-first dates', () => {
+    expect(() => parseRunningWalking('date,type,miles\n31/12/25,Walk,2\n12/31/25,Walk,2')).toThrow(/mixes day-first .* and month-first/)
+  })
+
   it('matches headers loosely, in any order, and ignores extra columns', () => {
     const { records, warnings } = parseBodyMetrics('\uFEFFBF %,Date,Weight (kg),Notes\n13.9,29/06/2031,62.1kg,x\n,30/06/2031,62,')
     expect(warnings).toEqual([])
@@ -155,6 +173,9 @@ describe('POST /api/import/:kind', () => {
     const wrong = await post('body_metrics', 'date,type,miles\n2031-01-01,Run,3')
     expect(wrong.status).toBe(400)
     expect(wrong.body.error).toMatch(/needs the columns date, weight_kg, body_fat_pct\. Missing: weight_kg or body_fat_pct/)
+    const mixed = await post('drinks', 'date,units\n31/12/2031,1\n12/30/2031,2')
+    expect(mixed.status).toBe(400)
+    expect(mixed.body.error).toMatch(/mixes day-first/)
   })
 })
 

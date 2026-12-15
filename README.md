@@ -68,7 +68,7 @@ Past data can be added one entry at a time, pasted from notes, or imported from 
 | Weights sessions | `date` |
 | Workout sets | `date, exercise, kg, reps` (blank kg is bodyweight) |
 
-Dates can be `2026-06-29` or `29/06/2026`. Rows already in the app are skipped, so a file can be imported twice safely. The export on the Settings page (a zip of CSVs) writes these 8 files in the same format, so an export from one copy of the app imports straight into another.
+Dates can be `2026-06-29` or `29/06/2026`. A file saved by a spreadsheet set to US English (`12/31/2026`) is detected from its dates and read month first; a file mixing both styles is refused. Rows already in the app are skipped, so a file can be imported twice safely. The export on the Settings page (a zip of CSVs) writes these 8 files in the same format, so an export from one copy of the app imports straight into another.
 
 Tracker data is stored in the server's SQLite database. The `/api/daily-log` endpoint reads all tracker records, and `PUT /api/daily-log/:key` saves a date, `settings`, or `books` record.
 
