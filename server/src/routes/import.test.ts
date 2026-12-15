@@ -1,194 +1,202 @@
 import request from 'supertest'
 import app from '../index'
 import { getDb } from '../db/database'
-import { parseDrinkaware, parseHelloHabit, parseBooks, parseBooksCsv, parseParkrun } from '../utils/importParsers'
-import { parseWorkoutTable } from '../utils/importWorkouts'
+import { buildExportFiles } from './export'
+import {
+  parseDate, parseRunningWalking, parseBooks, parseBodyMetrics, parseParkruns, parseWorkoutSets, ColumnError,
+} from '../utils/csvImport'
 
-const HELLO = `Date,Protein 140g,Walking (miles),Lift Weights,Calories 2400,Run (miles),Fasting 16:8
-08/12/2031,1,,,1,,
-07/12/2031,1,2,1,1,3,
-06/12/2031,,,,,,`
-
-const DRINK = `AggregateId,UserId,Version,Units,Drinks,SummaryDate,DrinkFreeDay
-a,u,1,0,0,12/10/31 0:00,TRUE
-b,u,1,1.625,1,12/8/31 0:00,FALSE
-c,u,1,0,0,12/7/31 0:00,TRUE`
-
-const BOOKS = `Audiobooks 2031
-1. Jan: Sapiens: A brief history of Humankind by Yuval Noah Harari
-2. Sept: Mythos by Stephen Fry
-3. Oct:
-Books 2032
-1. July: Some Book by Someone`
-
-afterEach(() => {
+// All test rows use 2031 dates (and "ZZ Test" book titles) so cleanup cannot touch anything else
+function cleanup() {
   const db = getDb()
   db.prepare("DELETE FROM activity_entries WHERE date LIKE '2031-%'").run()
   db.prepare("DELETE FROM drink_entries WHERE date LIKE '2031-%'").run()
   db.prepare("DELETE FROM habit_logs WHERE date LIKE '2031-%'").run()
-  db.prepare("DELETE FROM books WHERE finished_at LIKE '2031-%' OR finished_at LIKE '2032-%'").run()
-})
+  db.prepare("DELETE FROM body_metrics WHERE date LIKE '2031-%'").run()
+  db.prepare("DELETE FROM goal_entries WHERE date LIKE '2031-%'").run()
+  db.prepare("DELETE FROM workout_sets WHERE date LIKE '2031-%'").run()
+  db.prepare("DELETE FROM workout_days WHERE date LIKE '2031-%'").run()
+  db.prepare("DELETE FROM books WHERE title LIKE 'ZZ Test%'").run()
+}
+afterEach(cleanup)
 
-describe('parsers', () => {
-  it('Hello Habit: day-first dates, miles to km, lift flag', () => {
-    const { data, warnings } = parseHelloHabit(HELLO)
+const post = (kind: string, text: string, dryRun = false) => request(app).post(`/api/import/${kind}`).send({ text, dryRun })
+
+describe('csv parsers', () => {
+  it('reads ISO and day-first dates and rejects impossible ones', () => {
+    expect(parseDate('2031-06-29')).toBe('2031-06-29')
+    expect(parseDate('29/06/2031')).toBe('2031-06-29')
+    expect(parseDate('29/06/31')).toBe('2031-06-29')
+    expect(parseDate('29.6.2031')).toBe('2031-06-29')
+    expect(parseDate('31/02/2031')).toBeNull()
+    expect(parseDate('June 29')).toBeNull()
+  })
+
+  it('matches headers loosely, in any order, and ignores extra columns', () => {
+    const { records, warnings } = parseBodyMetrics('\uFEFFBF %,Date,Weight (kg),Notes\n13.9,29/06/2031,62.1kg,x\n,30/06/2031,62,')
     expect(warnings).toEqual([])
-    expect(data.activities).toEqual([
-      { date: '2031-12-07', type: 'Walk', km: 3.219 },
-      { date: '2031-12-07', type: 'Run', km: 4.828 },
-    ])
-    expect(data.weightsDays).toEqual(['2031-12-07'])
-  })
-
-  it('Hello Habit: day-first dates with two-digit years are read too', () => {
-    const { data } = parseHelloHabit('Date,Walking (miles)\n08/12/31,2\n9.12.2031,1')
-    expect(data.activities.map((a) => a.date)).toEqual(['2031-12-08', '2031-12-09'])
-  })
-
-  it('Drinkaware: month-first 2-digit-year dates', () => {
-    const { data } = parseDrinkaware(DRINK)
-    expect(data.units).toEqual([{ date: '2031-12-08', units: 1.625 }])
-    expect(data.drinkFreeDays).toEqual(['2031-12-10', '2031-12-07'])
-  })
-
-  it('Books with only a year heading (no months) are dated 1 January of that year', () => {
-    const { records, warnings } = parseBooks(
-      '2019\nChimp Paradox by Steve Peters\n16th Seduction by James Patterson\n2. Some Title',
-    )
-    expect(warnings).toEqual([])
-    expect(records.map((b) => [b.title, b.author, b.format, b.finished_at])).toEqual([
-      ['Chimp Paradox', 'Steve Peters', 'Book', '2019-01-01'],
-      ['16th Seduction', 'James Patterson', 'Book', '2019-01-01'],
-      ['Some Title', null, 'Book', '2019-01-01'],
+    expect(records).toEqual([
+      { date: '2031-06-29', weight_kg: 62.1, body_fat_pct: 13.9 },
+      { date: '2031-06-30', weight_kg: 62, body_fat_pct: null },
     ])
   })
 
-  it('Books: headings give format and year, last " by " splits the author, blanks are skipped', () => {
-    const { records, warnings } = parseBooks(BOOKS)
-    expect(records.map((b) => [b.title, b.author, b.format, b.finished_at])).toEqual([
-      ['Sapiens: A brief history of Humankind', 'Yuval Noah Harari', 'Audiobook', '2031-01-01'],
-      ['Mythos', 'Stephen Fry', 'Audiobook', '2031-09-01'],
-      ['Some Book', 'Someone', 'Book', '2032-07-01'],
+  it('reports skipped rows with their row numbers', () => {
+    const { records, warnings } = parseRunningWalking('date,type,miles\n2031-01-01,Run,3.1\nbad,Run,2\n2031-01-02,Walk,\n2031-01-03,walking,2')
+    expect(records).toEqual([
+      { date: '2031-01-01', type: 'Run', km: 4.989 },
+      { date: '2031-01-03', type: 'Walk', km: 3.219 },
     ])
-    expect(warnings.some((w) => w.includes('No title'))).toBe(true)
+    expect(warnings).toEqual([
+      '1 row(s) skipped, unreadable date (use YYYY-MM-DD or DD/MM/YYYY) (row 3)',
+      '1 row(s) skipped, miles is not a number above 0 (row 4)',
+    ])
+  })
+
+  it('names the missing columns when the file is for a different habit', () => {
+    expect(() => parseWorkoutSets('date,type,miles\n2031-01-01,Run,3')).toThrow(ColumnError)
+    expect(() => parseWorkoutSets('date,type,miles\n2031-01-01,Run,3')).toThrow(/Missing: exercise, reps\. Found: date, type, miles/)
+  })
+
+  it('books: format defaults to Book, no finish date means still reading, formula guard is undone', () => {
+    const { records } = parseBooks("title,author,finish date,format\nZZ Test One,A,2031-02-01,Audiobook\nZZ Test Two,,,\n'=ZZ Test Three,B,01/03/2031,book")
+    expect(records).toEqual([
+      { title: 'ZZ Test One', author: 'A', finished_at: '2031-02-01', format: 'Audiobook' },
+      { title: 'ZZ Test Two', author: null, finished_at: null, format: 'Book' },
+      { title: '=ZZ Test Three', author: 'B', finished_at: '2031-03-01', format: 'Book' },
+    ])
+  })
+
+  it('parkruns: type is Trelai or Tourist, run numbers are dropped from the event', () => {
+    const { records, warnings } = parseParkruns('date,type,event,time\n2031-01-04,Trelai,Trelai Park,24:10\n2031-01-11,tourist,Newport #465,\n2031-01-18,home,X,')
+    expect(records).toEqual([
+      { date: '2031-01-04', kind: 'trelai', event: 'Trelai Park', time: '24:10' },
+      { date: '2031-01-11', kind: 'tourist', event: 'Newport', time: null },
+    ])
+    expect(warnings).toEqual(['1 row(s) skipped, type must be Trelai or Tourist (row 4)'])
   })
 })
 
-describe('POST /api/import', () => {
-  it('dry run writes nothing; import writes; re-import does not duplicate', async () => {
+describe('POST /api/import/:kind', () => {
+  it('dry run writes nothing; import writes; importing again adds nothing', async () => {
+    const csv = 'date,type,miles\n2031-01-01,Run,3.1\n2031-01-01,Walk,2\n2031-01-02,Walk,2'
+    const dry = await post('running_walking', csv, true)
+    expect(dry.status).toBe(200)
+    expect(dry.body).toMatchObject({ counts: { runs: 1, walks: 2, already_in_app: 0 }, first: '2031-01-01', last: '2031-01-02', saved: false })
+    const n = () => (getDb().prepare("SELECT COUNT(*) AS n FROM activity_entries WHERE date LIKE '2031-%'").get() as { n: number }).n
+    expect(n()).toBe(0)
+    expect((await post('running_walking', csv)).body.saved).toBe(true)
+    expect(n()).toBe(3)
+    const again = await post('running_walking', csv)
+    expect(again.body).toMatchObject({ counts: { runs: 0, walks: 0, already_in_app: 3 }, saved: false })
+    expect(n()).toBe(3)
+  })
+
+  it('workout sets: identical sets in a day are kept as separate sets, blank kg is bodyweight', async () => {
+    getDb().prepare("INSERT INTO workout_sets (date, exercise, kg, reps) VALUES ('2031-02-01', 'Squat', 60, 8)").run()
+    const res = await post('workout_sets', 'date,exercise,kg,reps\n2031-02-01,Squat,60,8\n2031-02-01,squat,60,8\n2031-02-01,BW Dips,,10')
+    expect(res.body.counts).toMatchObject({ sets: 2, already_in_app: 1 })
+    const rows = getDb().prepare("SELECT exercise, kg, reps FROM workout_sets WHERE date = '2031-02-01' ORDER BY id").all()
+    expect(rows).toEqual([
+      { exercise: 'Squat', kg: 60, reps: 8 },
+      { exercise: 'squat', kg: 60, reps: 8 },
+      { exercise: 'BW Dips', kg: null, reps: 10 },
+    ])
+  })
+
+  it('workout sets: saved days are not changed', async () => {
+    getDb().prepare("INSERT INTO workout_days (date, confirmed_at) VALUES ('2031-02-02', datetime('now'))").run()
+    const res = await post('workout_sets', 'date,exercise,kg,reps\n2031-02-02,Squat,60,8\n2031-02-03,Squat,60,8')
+    expect(res.body.counts.sets).toBe(1)
+    expect(res.body.warnings).toEqual(['Skipped saved days: 2031-02-02'])
+  })
+
+  it('body metrics: adds new dates, updates changed ones, and a blank cell keeps the app value', async () => {
+    getDb().prepare("INSERT INTO body_metrics (date, weight_kg, body_fat_pct) VALUES ('2031-03-01', 70, 20), ('2031-03-02', 71, 21)").run()
+    const res = await post('body_metrics', 'date,weight_kg,body_fat_pct\n2031-03-01,70,20\n2031-03-02,,19.5\n2031-03-03,69,')
+    expect(res.body.counts).toEqual({ body_metrics: 1, updated: 1, already_in_app: 1 })
+    const rows = getDb().prepare("SELECT date, weight_kg, body_fat_pct FROM body_metrics WHERE date LIKE '2031-03-%' ORDER BY date").all()
+    expect(rows).toEqual([
+      { date: '2031-03-01', weight_kg: 70, body_fat_pct: 20 },
+      { date: '2031-03-02', weight_kg: 71, body_fat_pct: 19.5 },
+      { date: '2031-03-03', weight_kg: 69, body_fat_pct: null },
+    ])
+  })
+
+  it('drinks and drink-free days cannot clash', async () => {
+    await post('drink_free_days', 'date\n2031-04-01\n2031-04-02')
+    const drinks = await post('drinks', 'date,units\n2031-04-01,2.5')
+    expect(drinks.body.counts).toMatchObject({ drinks: 1, total_units: 2.5 })
+    const free = getDb().prepare("SELECT date FROM habit_logs WHERE habit_key = 'drink_free' AND value = 1 AND date LIKE '2031-04-%'").all()
+    expect(free).toEqual([{ date: '2031-04-02' }])
+    const again = await post('drink_free_days', 'date\n2031-04-01\n2031-04-02\n2031-04-03')
+    expect(again.body.counts).toEqual({ drink_free_days: 1, already_in_app: 1 })
+    expect(again.body.warnings[0]).toMatch(/^1 day\(s\) skipped, drinks are logged on them \(2031-04-01\)/)
+  })
+
+  it('parkruns: a tourist event counts once', async () => {
+    getDb().prepare("INSERT INTO goal_entries (date, year, goal_key, value, note) VALUES ('2031-05-01', 2031, 'tourist_parkrun', 1, 'parkrun | Newport | 26:10')").run()
+    const res = await post('parkruns', 'date,type,event,time\n2031-05-01,Tourist,Newport,26:10\n2031-05-08,Tourist,Newport,25:00\n2031-05-15,Tourist,Barry Island,\n2031-05-22,Trelai,Trelai Park,24:00')
+    expect(res.body.counts).toEqual({ trelai_parkruns: 1, tourist_parkruns: 1, already_in_app: 1 })
+    expect(res.body.warnings).toEqual(['1 repeat tourist visit(s) skipped, each event counts once (Newport on 2031-05-08)'])
+  })
+
+  it('books: skips titles already in the app with the same format', async () => {
+    getDb().prepare("INSERT INTO books (title, format, status) VALUES ('ZZ Test Kept', 'Book', 'Finished')").run()
+    const res = await post('books', 'title,author,finish_date,format\nzz test kept,A,2031-01-01,Book\nZZ Test Kept,A,2031-01-01,Audiobook\nZZ Test New,B,,')
+    expect(res.body.counts).toEqual({ books: 1, audiobooks: 1, already_in_app: 1 })
+    const row = getDb().prepare("SELECT status, finished_at FROM books WHERE title = 'ZZ Test New'").get()
+    expect(row).toEqual({ status: 'Reading', finished_at: null })
+  })
+
+  it('rejects unknown kinds, empty text and files with the wrong columns', async () => {
+    expect((await post('hellohabit', 'x')).status).toBe(404)
+    expect((await post('drinks', '  ')).status).toBe(400)
+    const wrong = await post('body_metrics', 'date,type,miles\n2031-01-01,Run,3')
+    expect(wrong.status).toBe(400)
+    expect(wrong.body.error).toMatch(/needs the columns date, weight_kg, body_fat_pct\. Missing: weight_kg or body_fat_pct/)
+  })
+})
+
+describe('export and import round trip', () => {
+  it('every standard file from the export imports back to the same data', async () => {
     const db = getDb()
-    const count = () => (db.prepare("SELECT COUNT(*) AS n FROM activity_entries WHERE date LIKE '2031-%'").get() as { n: number }).n
+    // The app stores km to 3 decimal places; those survive the miles round trip exactly
+    db.prepare("INSERT INTO activity_entries (date, type, km, minutes) VALUES ('2031-06-01', 'Run', 8.047, 0), ('2031-06-02', 'Walk', 3.219, 0)").run()
+    db.prepare("INSERT INTO drink_entries (date, name, ml, abv, units) VALUES ('2031-06-03', 'Wine', 0, 0, 2.5)").run()
+    db.prepare("INSERT INTO habit_logs (date, habit_key, value) VALUES ('2031-06-04', 'drink_free', 1), ('2031-06-05', 'weights_session', 1)").run()
+    db.prepare("INSERT INTO body_metrics (date, weight_kg, body_fat_pct) VALUES ('2031-06-06', 62.1, 13.9), ('2031-06-07', 63, NULL)").run()
+    db.prepare("INSERT INTO goal_entries (date, year, goal_key, value, note) VALUES ('2031-06-07', 2031, 'tourist_parkrun', 1, 'import:parkrun | Barry Island | 24:53'), ('2031-06-14', 2031, 'trelai_parkrun', 1, 'parkrun | Trelai Park')").run()
+    db.prepare("INSERT INTO workout_sets (date, exercise, kg, reps) VALUES ('2031-06-05', 'Squat', 60, 8), ('2031-06-05', 'Squat', 60, 8), ('2031-06-05', 'BW Dips', NULL, 12)").run()
+    db.prepare("INSERT INTO books (title, author, format, status, finished_at) VALUES ('ZZ Test Audio, Vol 1', 'Someone', 'Audiobook', 'Finished', '2031-06-20')").run()
 
-    const dry = await request(app).post('/api/import/hellohabit').send({ text: HELLO, dryRun: true })
-    expect(dry.body.counts).toEqual({ walks: 1, runs: 1, weights_sessions: 1 })
-    expect(count()).toBe(0)
+    const snapshot = () => ({
+      activities: db.prepare("SELECT date, type, km FROM activity_entries WHERE date LIKE '2031-%' ORDER BY date, type").all(),
+      drinks: db.prepare("SELECT date, units FROM drink_entries WHERE date LIKE '2031-%' ORDER BY date").all(),
+      habits: db.prepare("SELECT date, habit_key, value FROM habit_logs WHERE date LIKE '2031-%' ORDER BY date, habit_key").all(),
+      metrics: db.prepare("SELECT date, weight_kg, body_fat_pct FROM body_metrics WHERE date LIKE '2031-%' ORDER BY date").all(),
+      parkruns: db.prepare("SELECT date, goal_key, replace(note, 'import:', '') AS note FROM goal_entries WHERE date LIKE '2031-%' ORDER BY date").all(),
+      sets: db.prepare("SELECT date, exercise, kg, reps FROM workout_sets WHERE date LIKE '2031-%' ORDER BY date, exercise").all(),
+      books: db.prepare("SELECT title, author, format, status, finished_at FROM books WHERE title LIKE 'ZZ Test%'").all(),
+    })
+    const before = snapshot()
+    const files = Object.fromEntries(buildExportFiles().map((f) => [f.name, f.data]))
+    cleanup()
 
-    await request(app).post('/api/import/hellohabit').send({ text: HELLO })
-    await request(app).post('/api/import/hellohabit').send({ text: HELLO })
-    expect(count()).toBe(2)
-    const habit = db.prepare("SELECT value FROM habit_logs WHERE date = '2031-12-07' AND habit_key = 'weights_session'").get() as { value: number }
-    expect(habit.value).toBe(1)
-  })
-
-  it('drinkaware: units and drink-free days, idempotent', async () => {
-    const db = getDb()
-    await request(app).post('/api/import/drinkaware').send({ text: DRINK })
-    await request(app).post('/api/import/drinkaware').send({ text: DRINK })
-    const drinks = db.prepare("SELECT units FROM drink_entries WHERE date LIKE '2031-%'").all() as Array<{ units: number }>
-    expect(drinks).toEqual([{ units: 1.625 }])
-    const free = db.prepare("SELECT COUNT(*) AS n FROM habit_logs WHERE habit_key = 'drink_free' AND value = 1 AND date LIKE '2031-%'").get() as { n: number }
-    expect(free.n).toBe(2)
-  })
-
-  it('books: skips ones already in the app', async () => {
-    await request(app).post('/api/import/books').send({ text: BOOKS })
-    const again = await request(app).post('/api/import/books').send({ text: BOOKS, dryRun: true })
-    expect(again.body.counts).toEqual({ books: 0, audiobooks: 0, already_in_app: 3 })
-  })
-
-  it('rejects unknown sources and empty text', async () => {
-    expect((await request(app).post('/api/import/nope').send({ text: 'x' })).status).toBe(404)
-    expect((await request(app).post('/api/import/books').send({ text: ' ' })).status).toBe(400)
-  })
-})
-
-describe('parkrun parser', () => {
-  it('reads Excel serial and text dates, converts the time fraction, splits Trelai from tourist', () => {
-    const { results, warnings } = parseParkrun([
-      ['Event', 'Date', 'Run number', 'Pos', 'Time', 'Age Grade', 'PB?'],
-      ['Cosmeston Lakes', '44136', '6', '96', '1.08125', '0.57'],
-      ['Trelai Park', '28/11/2026', '270', '26', '1.2562500000000001', '0.50'],
-      ['Trelai Park', 'oops', '1', '1', '1', '1'],
-      ['Cosmeston Lakes', '01/01/2021', '7', '1', '1.05', '0.5'],
-      ['Trelai Park', '05/12/2026', '271', '9', '1.2', '0.5'],
-    ])
-    expect(warnings).toEqual(['1 row(s) skipped: unreadable date', '1 repeat visit(s) to non-Trelai events not logged'])
-    expect(results).toEqual([
-      { date: '2020-11-01', event: 'Cosmeston Lakes', run: '6', time: '25:57', key: 'tourist_parkrun' },
-      { date: '2026-11-28', event: 'Trelai Park', run: '270', time: '30:09', key: 'trelai_parkrun' },
-      { date: '2026-12-05', event: 'Trelai Park', run: '271', time: '28:48', key: 'trelai_parkrun' },
-    ])
-  })
-})
-
-describe('books CSV', () => {
-  const csv = '\uFEFFYear,Month,Title,Author\n2019,Jul,Chimp Paradox,Steve Peters\n2020,Apr,Great Gatsby,F. Scott Fizgerald\n' +
-    '2022,Oct,"Beginning node.js, express MongoDB development",Lim Greg\n2023,Sept,Odd month,Someone\n2023,Xyz,Bad month,Someone\n' +
-    '2023,Jan,Same,A\n2023,Feb,same,A\n'
-
-  it('reads Year,Month,Title,Author rows with the format taken from the file, flagging bad months and repeats', () => {
-    const { records, warnings } = parseBooksCsv(csv, 'Audiobook')
-    expect(records.slice(0, 4).map((b) => [b.title, b.author, b.format, b.finished_at])).toEqual([
-      ['Chimp Paradox', 'Steve Peters', 'Audiobook', '2019-07-01'],
-      ['Great Gatsby', 'F. Scott Fizgerald', 'Audiobook', '2020-04-01'],
-      ['Beginning node.js, express MongoDB development', 'Lim Greg', 'Audiobook', '2022-10-01'],
-      ['Odd month', 'Someone', 'Audiobook', '2023-09-01'],
-    ])
-    expect(warnings.some((w) => w.includes('unknown month "Xyz"'))).toBe(true)
-    expect(warnings.some((w) => w.includes('listed more than once'))).toBe(true)
-  })
-
-  it('is picked up by the importer from the header row and the format field', async () => {
-    const res = await request(app).post('/api/import/books').send({ text: csv, format: 'Book', dryRun: true })
-    expect(res.body.counts.books).toBe(6)
-    expect(res.body.counts.audiobooks).toBe(0)
-  })
-})
-
-describe('workout table parser', () => {
-  const T = (...cells: string[]) => cells.join('\t')
-  const table = [
-    T('', 'Exercise A', 'Exercise B', 'Reps', 'Starting weight', '17.08', '24.08', '31.08', '7.09'),
-    T('Leg Day 1', 'Front Squat', 'Sissy Squat', '4 x 8/10', 'A - 40 B - NK', '30 35 40 42.5', 'B 20 x 3', '', '-'),
-    T('', 'Leg Extension', '', '4 x 12/15', 'Double 39 single 18', 'D and S done', '39', '', '3941.3'),
-    T('', '', '', '', '', '', '18', '', '1819.3'),
-    T('', 'BW Dips', '', '4 x failure', '8/10 reps', '6654', '', '', ''),
-    T('', '', '', '', '', 'Remaining reps ass 9kg', '', '', ''),
-    T('', 'Romanian DL', '', '4 x 8', 'BB 80', '22.5', '', '', ''),
-  ].join('\n')
-
-  it('reads per-set weights, A/B variants, x repeats, single weight for all sets, done, and reps runs', () => {
-    const { sets, warnings } = parseWorkoutTable(table, 2026)
-    const of = (date: string, ex: string, single = false) =>
-      sets.filter((s) => s.date === date && s.exercise === ex && s.single_leg === single)
-
-    expect(of('2026-08-17', 'Front Squat').map((s) => s.kg)).toEqual([30, 35, 40, 42.5])
-    expect(of('2026-08-17', 'Front Squat').every((s) => s.reps === 8)).toBe(true)
-    expect(of('2026-08-24', 'Sissy Squat').map((s) => s.kg)).toEqual([20, 20, 20])
-    // D and S done uses the starting double/single weights; single leg is flagged
-    expect(of('2026-08-17', 'Leg Extension').map((s) => s.kg)).toEqual([39, 39, 39, 39])
-    expect(of('2026-08-17', 'Leg Extension', true).map((s) => s.kg)).toEqual([18, 18, 18, 18])
-    // second row under a double/single exercise is the single-leg set
-    expect(of('2026-08-24', 'Leg Extension', true).map((s) => s.kg)).toEqual([18, 18, 18, 18])
-    // failure exercise: digits are reps per set, note rows under it are ignored
-    expect(of('2026-08-17', 'BW Dips').map((s) => [s.kg, s.reps])).toEqual([[null, 6], [null, 6], [null, 5], [null, 4]])
-    // one weight = all target sets
-    expect(of('2026-08-17', 'Romanian DL').map((s) => s.kg)).toEqual([22.5, 22.5, 22.5, 22.5])
-    // numbers run together are reported, not guessed
-    expect(warnings.filter((w) => w.includes('run together'))).toHaveLength(2)
-  })
-
-  it('needs the header row and dates', () => {
-    expect(parseWorkoutTable('nope', 2026).warnings[0]).toMatch(/Exercise A/)
+    const pairs: Array<[string, string]> = [
+      ['running_walking', 'running_walking.csv'],
+      ['drinks', 'alcohol_drinks.csv'],
+      ['drink_free_days', 'alcohol_drink_free_days.csv'],
+      ['weights_sessions', 'weights_sessions.csv'],
+      ['body_metrics', 'body_metrics.csv'],
+      ['parkruns', 'parkruns.csv'],
+      ['workout_sets', 'workout_sets.csv'],
+      ['books', 'books.csv'],
+    ]
+    for (const [kind, name] of pairs) {
+      const res = await post(kind, String(files[name]))
+      expect([kind, res.status, res.body.warnings]).toEqual([kind, 200, []])
+    }
+    expect(snapshot()).toEqual(before)
   })
 })

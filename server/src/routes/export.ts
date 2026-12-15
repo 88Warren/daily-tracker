@@ -12,6 +12,11 @@ type Row = Record<string, unknown>
 
 // Habits that get their own file; anything else lands in other_habits.csv
 const HABIT_FILES = ['water_ml', 'pressups', 'weights_session', 'drink_free']
+// Files written in the standard import format (see utils/csvImport.ts)
+const STANDARD_FILES = [
+  'running_walking.csv', 'books.csv', 'alcohol_drink_free_days.csv', 'alcohol_drinks.csv',
+  'body_metrics.csv', 'parkruns.csv', 'weights_sessions.csv', 'workout_sets.csv',
+]
 
 export function buildExportFiles(): ZipFile[] {
   const db = getDb()
@@ -23,8 +28,8 @@ export function buildExportFiles(): ZipFile[] {
   // ── Alcohol ──
   add(
     'alcohol_drinks.csv',
-    ['date', 'drink', 'units', 'ml', 'abv', 'source'],
-    all('SELECT * FROM drink_entries ORDER BY date, id').map((r) => [r.date, r.name, r.units, r.ml, r.abv, r.source] as never),
+    ['date', 'units'],
+    all('SELECT * FROM drink_entries ORDER BY date, id').map((r) => [r.date, r.units] as never),
   )
   add(
     'alcohol_drink_free_days.csv',
@@ -32,13 +37,11 @@ export function buildExportFiles(): ZipFile[] {
     all("SELECT date FROM habit_logs WHERE habit_key = 'drink_free' AND value = 1 ORDER BY date").map((r) => [r.date] as never),
   )
 
-  // ── Running and walking (distance in miles; km kept for reference) ──
+  // ── Running and walking (distance in miles) ──
   add(
     'running_walking.csv',
-    ['date', 'type', 'miles', 'km', 'minutes', 'source'],
-    all('SELECT * FROM activity_entries ORDER BY date, id').map(
-      (r) => [r.date, r.type, round((r.km as number) / KM_PER_MILE), r.km, r.minutes, r.source] as never,
-    ),
+    ['date', 'type', 'miles'],
+    all('SELECT * FROM activity_entries ORDER BY date, id').map((r) => [r.date, r.type, round((r.km as number) / KM_PER_MILE)] as never),
   )
 
   // ── Parkruns (a yearly goal) ──
@@ -59,10 +62,8 @@ export function buildExportFiles(): ZipFile[] {
   )
   add(
     'workout_sets.csv',
-    ['date', 'exercise', 'kg', 'reps', 'single_leg', 'superset_with', 'superset_kg', 'superset_reps', 'source'],
-    all('SELECT * FROM workout_sets ORDER BY date, id').map(
-      (r) => [r.date, r.exercise, r.kg, r.reps, r.single_leg ? 'yes' : 'no', r.superset_with, r.superset_kg, r.superset_reps, r.source] as never,
-    ),
+    ['date', 'exercise', 'kg', 'reps'],
+    all('SELECT * FROM workout_sets ORDER BY date, id').map((r) => [r.date, r.exercise, r.kg, r.reps] as never),
   )
   add(
     'workout_days.csv',
@@ -121,9 +122,9 @@ export function buildExportFiles(): ZipFile[] {
   // ── Books ──
   add(
     'books.csv',
-    ['title', 'author', 'format', 'status', 'started_at', 'finished_at'],
+    ['title', 'author', 'finish_date', 'format'],
     all('SELECT * FROM books ORDER BY COALESCE(finished_at, started_at, created_at), id').map(
-      (r) => [r.title, r.author, r.format, r.status, r.started_at, r.finished_at] as never,
+      (r) => [r.title, r.author, r.finished_at, r.format] as never,
     ),
   )
 
@@ -175,7 +176,8 @@ export function buildExportFiles(): ZipFile[] {
     data:
       `Tracker export, ${new Date().toISOString().slice(0, 10)}\n\n` +
       'One CSV per goal or area. Dates are YYYY-MM-DD. Running and walking distance is in miles.\n' +
-      'Files made by an import have a "source" column; blank means you logged it in the app.\n\n' +
+      'These files are in the standard import format and can be imported again (Add past data > Import a file):\n' +
+      STANDARD_FILES.map((f) => `  ${f}`).join('\n') + '\n\n' +
       listing +
       '\n',
   })

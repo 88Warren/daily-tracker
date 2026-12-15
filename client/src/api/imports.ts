@@ -1,6 +1,15 @@
 import api from './client'
 
-export type ImportSource = 'hellohabit' | 'drinkaware' | 'books' | 'parkrun' | 'workouts'
+// One standard CSV format per habit (see server/src/utils/csvImport.ts). The export writes the same files.
+export type ImportSource =
+  | 'running_walking'
+  | 'books'
+  | 'drink_free_days'
+  | 'drinks'
+  | 'body_metrics'
+  | 'parkruns'
+  | 'weights_sessions'
+  | 'workout_sets'
 
 export interface ImportSummary {
   source: ImportSource
@@ -8,16 +17,10 @@ export interface ImportSummary {
   first: string | null
   last: string | null
   warnings: string[]
-  preview?: string[]
   saved: boolean
 }
 
-// Pass text for CSV/pasted lists, or data (base64) for spreadsheet files
-export async function runImport(
-  source: ImportSource,
-  payload: { text?: string; data?: string; year?: number; format?: 'Book' | 'Audiobook' },
-  dryRun: boolean,
-): Promise<ImportSummary> {
-  const res = await api.post<ImportSummary>(`/import/${source}`, { ...payload, dryRun })
+export async function runImport(source: ImportSource, text: string, dryRun: boolean): Promise<ImportSummary> {
+  const res = await api.post<ImportSummary>(`/import/${source}`, { text, dryRun })
   return res.data
 }

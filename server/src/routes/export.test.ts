@@ -1,8 +1,7 @@
 import request from 'supertest'
 import app from '../index'
 import { getDb } from '../db/database'
-import { readZipEntry } from '../utils/xlsx'
-import { crc32, toCsv } from '../utils/zip'
+import { crc32, readZipEntry, toCsv } from '../utils/zip'
 
 describe('csv', () => {
   it('quotes commas, quotes and newlines, and keeps text that looks like a formula as text', () => {
@@ -24,7 +23,7 @@ describe('GET /api/export', () => {
     db.prepare("DELETE FROM habit_logs WHERE date = '2031-05-01'").run()
   })
 
-  it('returns a zip with one CSV per goal, distances in miles, parkruns split out', async () => {
+  it('returns a zip with one CSV per goal in the standard import format, distances in miles, parkruns split out', async () => {
     const db = getDb()
     db.prepare("INSERT INTO activity_entries (date, type, km, minutes) VALUES ('2031-05-01', 'Run', 8.04672, 40)").run()
     db.prepare("INSERT INTO drink_entries (date, name, ml, abv, units) VALUES ('2031-05-01', 'Wine, red', 0, 0, 2.5)").run()
@@ -43,8 +42,8 @@ describe('GET /api/export', () => {
     const zip = res.body as Buffer
     const text = (name: string) => readZipEntry(zip, name)?.toString('utf8') ?? null
 
-    expect(text('running_walking.csv')).toContain('2031-05-01,Run,5,8.04672,40')
-    expect(text('alcohol_drinks.csv')).toContain('2031-05-01,"Wine, red",2.5')
+    expect(text('running_walking.csv')).toBe('\uFEFFdate,type,miles\r\n2031-05-01,Run,5\r\n')
+    expect(text('alcohol_drinks.csv')).toBe('\uFEFFdate,units\r\n2031-05-01,2.5\r\n')
     expect(text('alcohol_drink_free_days.csv')).toContain('2031-05-01')
     expect(text('parkruns.csv')).toContain('2031-05-01,Tourist,Newport,26:10')
     expect(text('yearly_goal_entries.csv')).not.toContain('Newport')

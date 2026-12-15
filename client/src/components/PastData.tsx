@@ -717,54 +717,49 @@ function PasteFromNotes() {
 }
 
 // ---------------------------------------------------------------------------
-// Import from a file or a pasted list
+// Import a CSV file in the standard format for one habit
 // ---------------------------------------------------------------------------
-const IMPORT_SOURCES: Array<{
-  key: ImportSource | 'books_csv' | 'audiobooks_csv'
-  label: string
-  hint: string
-  file: boolean
-  binary?: boolean
-  apiSource?: ImportSource // which server importer handles it, when different from `key`
-  format?: 'Book' | 'Audiobook'
-}> = [
-  { key: 'hellohabit', label: 'Hello Habit', hint: 'Choose the Hello Habit activity CSV. Walks, runs and weights sessions are added. Protein, calories and fasting columns are ignored.', file: true },
-  { key: 'drinkaware', label: 'Drinkaware', hint: 'Choose the DrinkSummary CSV from the Drinkaware export. Daily units and drink-free days are added.', file: true },
-  { key: 'parkrun', label: 'Parkrun', hint: 'Choose your parkrun results spreadsheet (.xlsx). Trelai Park runs count as Trelai parkruns, any other event as a tourist parkrun.', file: true, binary: true },
-  { key: 'workouts', label: 'Workout table', hint: 'Copy the whole progress table from Notes, including the header row, and paste it here. The year is used for the date columns.', file: false },
-  { key: 'books_csv', label: 'Books CSV', hint: 'Choose your books CSV (columns Year, Month, Title, Author). Each row is added as a book finished in that month.', file: true, apiSource: 'books', format: 'Book' },
-  { key: 'audiobooks_csv', label: 'Audiobooks CSV', hint: 'Choose your audiobooks CSV (columns Year, Month, Title, Author). Each row is added as an audiobook finished in that month.', file: true, apiSource: 'books', format: 'Audiobook' },
-  { key: 'books', label: 'Books list', hint: 'Paste your list: "Books 2026" on one line, then "1. Jan: Title by Author" lines below it. With just a year (2019) and plain "Title by Author" lines, books are dated 1 January of that year.', file: false },
+const IMPORT_SOURCES: Array<{ key: ImportSource; label: string; columns: string; hint: string }> = [
+  { key: 'running_walking', label: 'Running & walking', columns: 'date, type, miles', hint: 'type is Run or Walk.' },
+  { key: 'books', label: 'Books', columns: 'title, author, finish_date, format', hint: 'format is Book or Audiobook (blank means Book). A blank finish date adds it as still reading.' },
+  { key: 'drink_free_days', label: 'Drink-free days', columns: 'date', hint: 'One drink-free day per row. Days with drinks logged are skipped.' },
+  { key: 'drinks', label: 'Alcoholic drinks', columns: 'date, units', hint: 'One row per drink, or one per day with the total.' },
+  { key: 'body_metrics', label: 'Body metrics', columns: 'date, weight_kg, body_fat_pct', hint: 'Either value can be blank. A blank keeps what the app already has for that date.' },
+  { key: 'parkruns', label: 'Parkruns', columns: 'date, type, event, time', hint: 'type is Trelai or Tourist. time is optional (25:57). Each tourist event counts once.' },
+  { key: 'weights_sessions', label: 'Weights sessions', columns: 'date', hint: 'One weights session per row.' },
+  { key: 'workout_sets', label: 'Workout sets', columns: 'date, exercise, kg, reps', hint: 'One row per set. Leave kg blank for bodyweight. Saved workout days are not changed.' },
 ]
 
 const COUNT_LABELS: Record<string, string> = {
-  trelai_parkruns: 'Trelai parkruns',
-  tourist_parkruns: 'tourist parkruns',
-  workout_days: 'workout days',
-  sets: 'sets',
-  exercises: 'different exercises',
-  walks: 'walks',
   runs: 'runs',
-  weights_sessions: 'weights sessions',
-  drinking_days: 'days with drinks',
-  total_units: 'units in total',
-  drink_free_days: 'drink-free days',
+  walks: 'walks',
+  other_activities: 'other activities',
   books: 'books',
   audiobooks: 'audiobooks',
+  drink_free_days: 'drink-free days',
+  drinks: 'drinks',
+  total_units: 'units in total',
+  body_metrics: 'new readings',
+  updated: 'readings updated',
+  trelai_parkruns: 'Trelai parkruns',
+  tourist_parkruns: 'tourist parkruns',
+  weights_sessions: 'weights sessions',
+  sets: 'sets',
+  workout_days: 'workout days',
+  exercises: 'different exercises',
   already_in_app: 'already in the app (skipped)',
 }
 
 function ImportFile() {
-  const [source, setSource] = useState<ImportSource | 'books_csv' | 'audiobooks_csv'>('hellohabit')
+  const [source, setSource] = useState<ImportSource>('running_walking')
   const [text, setText] = useState('')
   const [fileName, setFileName] = useState('')
   const [summary, setSummary] = useState<ImportSummary | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [year, setYear] = useState(String(new Date().getFullYear()))
   const current = IMPORT_SOURCES.find((s) => s.key === source)!
 
-  function reset(next: typeof source) {
+  function reset(next: ImportSource) {
     setSource(next)
     setText('')
     setFileName('')
@@ -776,14 +771,7 @@ function ImportFile() {
     const f = e.target.files?.[0]
     if (!f) return
     setFileName(f.name)
-    if (current.binary) {
-      const bytes = new Uint8Array(await f.arrayBuffer())
-      let bin = ''
-      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-      setText(btoa(bin))
-    } else {
-      setText(await f.text())
-    }
+    setText(await f.text())
     setSummary(null)
     setError('')
   }
@@ -792,16 +780,19 @@ function ImportFile() {
     setBusy(true)
     setError('')
     try {
-      setSummary(await runImport(current.apiSource ?? (source as ImportSource), current.binary ? { data: text } : { text, year: Number(year) || undefined, format: current.format }, dryRun))
-    } catch {
-      setError('Could not read that. Check it is the right file and the server is running.')
+      setSummary(await runImport(source, text, dryRun))
+    } catch (err) {
+      // The server explains a column mismatch ("This file needs the columns ...")
+      const message = (err as { response?: { data?: { error?: string } } }).response?.data?.error
+      setSummary(null)
+      setError(message ?? 'Could not read that. Check it is a CSV file and the server is running.')
     } finally {
       setBusy(false)
     }
   }
 
   const found = summary ? Object.values(summary.counts).some((n) => n > 0) : false
-  const newFound = summary ? Object.entries(summary.counts).some(([k, n]) => k !== 'already_in_app' && n > 0) : false
+  const newFound = summary ? Object.entries(summary.counts).some(([k, n]) => k !== 'already_in_app' && k !== 'total_units' && n > 0) : false
 
   return (
     <div>
@@ -810,32 +801,17 @@ function ImportFile() {
           <Chip key={s.key} label={s.label} selected={source === s.key} onClick={() => reset(s.key)} />
         ))}
       </div>
-      <p style={{ margin: '0 0 8px', fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>{current.hint}</p>
+      <p style={{ margin: '0 0 4px', fontSize: 'var(--text-sm)', color: 'var(--color-text-primary)' }}>
+        Columns: <b>{current.columns}</b>
+      </p>
+      <p style={{ margin: '0 0 8px', fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>
+        {current.hint} Dates can be 2026-06-29 or 29/06/2026. Rows already in the app are skipped, so importing a file twice is safe.
+      </p>
 
-      {current.file ? (
-        <label style={{ ...labelStyle, display: 'block' }}>
-          {fileName || (current.binary ? 'Spreadsheet (.xlsx)' : 'CSV file')}
-          <input type="file" accept={current.binary ? '.xlsx' : '.csv,text/csv'} onChange={onFile} style={{ display: 'block', marginTop: 6 }} />
-        </label>
-      ) : (
-        <FocusTextarea
-          value={text}
-          onChange={(e) => { setText(e.target.value); setSummary(null) }}
-          placeholder={source === 'workouts' ? 'Paste the table here' : 'Books 2026\n1. Jan: Bob Marley: The Untold Story by Chris Salewicz'}
-        />
-      )}
-
-      {source === 'workouts' && (
-        <label style={{ ...labelStyle, display: 'block', marginTop: 8 }}>
-          Year
-          <input
-            type="number"
-            value={year}
-            onChange={(e) => setYear(e.target.value)}
-            style={{ display: 'block', width: 100, marginTop: 4, padding: '8px 10px', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', background: 'var(--color-bg)', color: 'var(--color-text-primary)' }}
-          />
-        </label>
-      )}
+      <label style={{ ...labelStyle, display: 'block' }}>
+        {fileName || 'CSV file'}
+        <input key={source} type="file" accept=".csv,text/csv" onChange={onFile} style={{ display: 'block', marginTop: 6 }} />
+      </label>
 
       <button
         type="button"
@@ -865,11 +841,6 @@ function ImportFile() {
           {summary.first && (
             <div style={{ color: 'var(--color-text-muted)', marginTop: 4 }}>
               {summary.first} to {summary.last}
-            </div>
-          )}
-          {summary.preview && summary.preview.length > 0 && (
-            <div style={{ margin: '8px 0 0', maxHeight: 180, overflowY: 'auto', color: 'var(--color-text-muted)', background: 'var(--color-surface-alt)', borderRadius: 'var(--radius-md)', padding: '6px 8px' }}>
-              {summary.preview.slice(0, 300).map((l, i) => <div key={i}>{l}</div>)}
             </div>
           )}
           {summary.warnings.length > 0 && (
