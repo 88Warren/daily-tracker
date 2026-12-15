@@ -26,6 +26,15 @@ cp server/.env.example server/.env
 # defaults in .env work for local dev
 ```
 
+### Where the database lives
+
+The server stores everything in one SQLite file, `tracker.db`, in the folder set by `DB_PATH` in `server/.env`.
+
+- The default (`DB_PATH=../data`, and the code's fallback) is the repo's `data/` folder. It is fine for trying the app out.
+- This setup keeps the live database outside the repo, so it is not synced or committed: `DB_PATH=/Users/<you>/Library/Application Support/tracker-data`. Check `server/.env` before running any script against the database.
+- In Docker the path is `/data` (set in the `Dockerfile`), mounted as a volume on the VPS.
+- Tests never touch either: `server/jest.setup.js` points them at a throwaway temp folder.
+
 ### Run
 
 ```bash
@@ -44,7 +53,22 @@ npm test --workspace=server
 
 ## What's tracked
 
-The five bottom tabs provide daily food, water, press-ups, alcohol, and activity logging; a configurable four-day workout plan and set log; body-weight and body-fat trends; monthly/yearly summaries with past-data import; and a book/audiobook list.
+The five bottom tabs provide daily food, water, press-ups, alcohol, and activity logging; a configurable four-day workout plan and set log; body-weight and body-fat trends; monthly/yearly summaries; and a book/audiobook list.
+
+Past data can be added one entry at a time, pasted from notes, or imported from CSV files (History > Add past data > Import a file). There is one standard CSV format per habit:
+
+| Habit | Columns |
+|---|---|
+| Running and walking | `date, type, miles` (type is Run or Walk) |
+| Books | `title, author, finish_date, format` (Book or Audiobook) |
+| Drink-free days | `date` |
+| Alcoholic drinks | `date, units` |
+| Body metrics | `date, weight_kg, body_fat_pct` |
+| Parkruns | `date, type, event, time` (type is Trelai or Tourist) |
+| Weights sessions | `date` |
+| Workout sets | `date, exercise, kg, reps` (blank kg is bodyweight) |
+
+Dates can be `2026-06-29` or `29/06/2026`. Rows already in the app are skipped, so a file can be imported twice safely. The export on the Settings page (a zip of CSVs) writes these 8 files in the same format, so an export from one copy of the app imports straight into another.
 
 Tracker data is stored in the server's SQLite database. The `/api/daily-log` endpoint reads all tracker records, and `PUT /api/daily-log/:key` saves a date, `settings`, or `books` record.
 
