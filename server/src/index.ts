@@ -33,6 +33,17 @@ app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() })
 })
 
+// ── App manifest and icons — before basic auth too ────────────────────────────
+// Android fetches these separately when you add the app to the home screen, without the login.
+// They hold no personal data.
+if (IS_PROD) {
+  const clientBuild = path.join(__dirname, '../../client/dist')
+  app.get('/manifest.webmanifest', (_req, res) => {
+    res.type('application/manifest+json').sendFile(path.join(clientBuild, 'manifest.webmanifest'))
+  })
+  app.use('/icons', express.static(path.join(clientBuild, 'icons')))
+}
+
 // ── Basic auth (production only) ──────────────────────────────────────────────
 if (IS_PROD && process.env.BASIC_AUTH_USER && process.env.BASIC_AUTH_PASS) {
   app.use(basicAuth({
