@@ -5,10 +5,14 @@ import fs from 'fs'
 
 let db: Database.Database
 
+/** The folder holding tracker.db. Read at call time: dotenv.config() runs after imports are evaluated. */
+export function getDbDir(): string {
+  return process.env.DB_PATH || path.join(__dirname, '../../../data')
+}
+
 export function getDb(): Database.Database {
   if (!db) {
-    // Read DB_PATH here, not at import time: dotenv.config() runs after imports are evaluated
-    const dbDir = process.env.DB_PATH || path.join(__dirname, '../../../data')
+    const dbDir = getDbDir()
     fs.mkdirSync(dbDir, { recursive: true })
     db = new Database(path.join(dbDir, 'tracker.db'))
     db.pragma('journal_mode = WAL')
@@ -233,6 +237,75 @@ export function initDb(): void {
       name        TEXT PRIMARY KEY COLLATE NOCASE
     );
   `)
+  db.exec(`
+    -- Muscle groups the user has chosen for an exercise (comma separated, may be empty).
+    -- Exercises with no row here fall back to a guess made from the name in the app.
+    CREATE TABLE IF NOT EXISTS exercise_body_parts (
+      name        TEXT PRIMARY KEY COLLATE NOCASE,
+      parts       TEXT NOT NULL DEFAULT ''
+    );
+  `)
+  db.exec(`
+    -- Saved meals and recipes: ingredients with amounts, how many servings they make, optional method
+    CREATE TABLE IF NOT EXISTS meals (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind        TEXT NOT NULL DEFAULT 'meal',      -- 'meal' | 'recipe'
+      name        TEXT NOT NULL,
+      servings    REAL NOT NULL DEFAULT 1,
+      method      TEXT NOT NULL DEFAULT '',
+      source_url  TEXT,
+      created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    -- Amounts are in grams, millilitres or items ('each', e.g. 1 egg). Calories and protein are per
+    -- 100 g or 100 ml, or per single item when the unit is 'each'.
+    CREATE TABLE IF NOT EXISTS meal_ingredients (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      meal_id     INTEGER NOT NULL REFERENCES meals(id) ON DELETE CASCADE,
+      position    INTEGER NOT NULL DEFAULT 0,
+      name        TEXT NOT NULL,
+      amount      REAL NOT NULL,
+      unit        TEXT NOT NULL DEFAULT 'g',
+      kcal        REAL NOT NULL DEFAULT 0,
+      protein     REAL NOT NULL DEFAULT 0
+    );
+    -- Remembered values for ingredients, used to pre-fill the next recipe
+    CREATE TABLE IF NOT EXISTS ingredient_library (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      unit        TEXT NOT NULL DEFAULT 'g',
+      kcal        REAL NOT NULL DEFAULT 0,
+      protein     REAL NOT NULL DEFAULT 0
+    );
+    -- Products looked up or entered by barcode, per 100 g (or 100 ml). Checked before the online database.
+    CREATE TABLE IF NOT EXISTS scanned_products (
+      barcode           TEXT PRIMARY KEY,
+      name              TEXT NOT NULL,
+      brand             TEXT,
+      kcal_per_100g     REAL NOT NULL DEFAULT 0,
+      protein_per_100g  REAL NOT NULL DEFAULT 0,
+      serving_g         REAL,
+      updated_at        TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `)
+  // Earlier versions stored grams only, with columns named for per-100g values
+  const hasColumn = (table: string, col: string) =>
+    (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === col)
+  if (hasColumn('meal_ingredients', 'grams')) {
+    db.exec(`
+      ALTER TABLE meal_ingredients RENAME COLUMN grams TO amount;
+      ALTER TABLE meal_ingredients RENAME COLUMN kcal_per_100g TO kcal;
+      ALTER TABLE meal_ingredients RENAME COLUMN protein_per_100g TO protein;
+    `)
+  }
+  if (!hasColumn('meal_ingredients', 'unit')) db.exec(`ALTER TABLE meal_ingredients ADD COLUMN unit TEXT NOT NULL DEFAULT 'g'`)
+  if (hasColumn('ingredient_library', 'kcal_per_100g')) {
+    db.exec(`
+      ALTER TABLE ingredient_library RENAME COLUMN kcal_per_100g TO kcal;
+      ALTER TABLE ingredient_library RENAME COLUMN protein_per_100g TO protein;
+    `)
+  }
+  if (!hasColumn('ingredient_library', 'unit')) db.exec(`ALTER TABLE ingredient_library ADD COLUMN unit TEXT NOT NULL DEFAULT 'g'`)
   db.exec(`
     -- Training programmes: a named list of days, each with exercise slots (days stored as JSON)
     CREATE TABLE IF NOT EXISTS workout_programmes (

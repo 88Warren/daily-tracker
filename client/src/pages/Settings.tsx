@@ -4,6 +4,8 @@ import { Modal } from '../components/Modal'
 import { getYearlyGoals, getWeeklyGoals, updateYearlyTarget, updateWeeklyTarget, stopTrackingGoal, getUntrackedGoals, trackGoalAgain } from '../api/goals'
 import type { UntrackedGoal } from '../api/goals'
 import { getSettings, updateSettings } from '../api/settings'
+import { getBackupInfo, runBackupNow } from '../api/backup'
+import type { BackupInfo } from '../api/backup'
 import { getCustomGoals, createCustomGoal, updateCustomGoal } from '../api/customGoals'
 import { useLayout } from '../components/LayoutContext'
 import { cardsFor } from '../cardCatalog'
@@ -20,7 +22,28 @@ type CardKey = GoalPeriod | 'month'
 
 const PERIOD_NOUN: Record<GoalPeriod, string> = { day: 'daily', week: 'weekly', year: 'yearly' }
 
+function formatBackupTime(iso: string): string {
+  return new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
+
 export function Settings() {
+  const [backup, setBackup] = useState<BackupInfo | null>(null)
+  const [backupBusy, setBackupBusy] = useState(false)
+  const [backupError, setBackupError] = useState(false)
+  useEffect(() => { getBackupInfo().then(setBackup).catch(() => {}) }, [])
+
+  async function handleBackupNow() {
+    setBackupBusy(true)
+    setBackupError(false)
+    try {
+      setBackup(await runBackupNow())
+    } catch {
+      setBackupError(true)
+    } finally {
+      setBackupBusy(false)
+    }
+  }
+
   const year = new Date().getFullYear()
   // Which year's goals the yearly card is editing: this year or next (to set up in advance)
   const [goalYear, setGoalYear] = useState(year)
@@ -512,6 +535,34 @@ export function Settings() {
         <a href="/api/export" download style={{ ...btnGold, textDecoration: 'none', boxSizing: 'border-box' }}>
           Download all data
         </a>
+      </Card>
+      {/* ── Backup ── */}
+      <Card>
+        <h2 style={titleStyle}>Backup</h2>
+        <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', margin: '0 0 var(--space-3)' }}>
+          The app copies your whole database over a single backup file once a day, so there is always one recent
+          copy and it never grows. It is kept on the same server, so download a copy now and then to keep it somewhere else.
+        </p>
+        <p style={{ fontSize: 'var(--text-sm)', margin: '0 0 var(--space-4)' }}>
+          {backup === null
+            ? 'Checking…'
+            : backup.exists && backup.updated_at
+              ? `Last backup: ${formatBackupTime(backup.updated_at)} (${Math.max(1, Math.round(backup.size_bytes / 1024))} KB)`
+              : 'No backup yet.'}
+        </p>
+        {backupError && (
+          <p style={{ color: 'var(--color-danger)', fontSize: 'var(--text-sm)', margin: '0 0 var(--space-3)' }}>
+            The backup did not work. Check the server and try again.
+          </p>
+        )}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <button onClick={handleBackupNow} disabled={backupBusy} style={{ ...btnGoldOutline, opacity: backupBusy ? 0.6 : 1 }}>
+            {backupBusy ? 'Backing up…' : 'Back up now'}
+          </button>
+          <a href="/api/backup/download" download style={{ ...btnGold, textDecoration: 'none', boxSizing: 'border-box' }}>
+            Download
+          </a>
+        </div>
       </Card>
 
       <Modal open={addPeriod !== null} onClose={() => setAddPeriod(null)} title={addPeriod ? `Add ${PERIOD_NOUN[addPeriod]} goal` : ''}>

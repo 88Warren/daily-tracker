@@ -91,6 +91,75 @@ export interface FoodLibraryResponse {
   entries: FoodLibraryItem[]
 }
 
+// ── Saved meals and recipes ───────────────────────────────────────────────────
+
+export type MealKind = 'meal' | 'recipe'
+
+/** Grams, millilitres, or single items (1 egg). */
+export type IngredientUnit = 'g' | 'ml' | 'each'
+
+export interface MealIngredient {
+  id?: number
+  name: string
+  amount: number
+  unit: IngredientUnit
+  /** Calories and protein per 100 g or 100 ml, or per single item when the unit is 'each'. */
+  kcal: number
+  protein: number
+}
+
+export interface MealSummary {
+  id: number
+  kind: MealKind
+  name: string
+  servings: number
+  ingredient_count: number
+  kcal_per_serving: number
+  protein_per_serving: number
+  created_at: string
+}
+
+export interface Meal {
+  id: number
+  kind: MealKind
+  name: string
+  servings: number
+  method: string
+  source_url: string | null
+  ingredients: MealIngredient[]
+  kcal_total: number
+  protein_total: number
+  kcal_per_serving: number
+  protein_per_serving: number
+}
+
+export interface MealInput {
+  kind: MealKind
+  name: string
+  servings: number
+  method: string
+  source_url: string
+  ingredients: MealIngredient[]
+}
+
+/** Remembered values used to pre-fill an ingredient. */
+export interface IngredientSuggestion {
+  name: string
+  unit: IngredientUnit
+  kcal: number
+  protein: number
+}
+
+/** A product found by barcode, per 100 g (or 100 ml). Values are null when it has no nutrition data. */
+export interface ScannedProduct {
+  barcode: string
+  name: string
+  brand?: string | null
+  kcal_per_100g: number | null
+  protein_per_100g: number | null
+  serving_g: number | null
+}
+
 // ── Drinks ────────────────────────────────────────────────────────────────────
 
 export interface DrinkEntry {

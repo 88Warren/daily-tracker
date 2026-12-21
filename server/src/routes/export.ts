@@ -103,6 +103,25 @@ export function buildExportFiles(): ZipFile[] {
     all('SELECT * FROM food_library ORDER BY name').map((r) => [r.name, r.grams_qty, r.kcal, r.protein_g] as never),
   )
 
+  // ── Saved meals and recipes: one row per ingredient, with the meal's details repeated ──
+  const mealRows: Array<Array<string | number | null>> = []
+  const ingredientsOf = getDb().prepare('SELECT * FROM meal_ingredients WHERE meal_id = ? ORDER BY position, id')
+  for (const m of all('SELECT * FROM meals ORDER BY kind, name COLLATE NOCASE, id')) {
+    const head = [m.kind as string, m.name as string, m.servings as number]
+    const tail = [m.method as string, m.source_url as string | null]
+    const ingredients = ingredientsOf.all(m.id) as Row[]
+    if (ingredients.length === 0) mealRows.push([...head, null, null, null, null, null, ...tail])
+    for (const i of ingredients) {
+      mealRows.push([...head, i.name as string, i.amount as number, i.unit as string, i.kcal as number, i.protein as number, ...tail])
+    }
+  }
+  add(
+    'meals_and_recipes.csv',
+    ['type', 'name', 'servings', 'ingredient', 'amount', 'unit', 'kcal', 'protein_g', 'method', 'link'],
+    mealRows as never,
+  )
+  // kcal and protein_g are per 100 g or 100 ml, or per item when the unit is "each"
+
   // ── Daily habits ──
   add('water.csv', ['date', 'ml'], all("SELECT date, value FROM habit_logs WHERE habit_key = 'water_ml' ORDER BY date").map((r) => [r.date, r.value] as never))
   add('pressups.csv', ['date', 'count'], all("SELECT date, value FROM habit_logs WHERE habit_key = 'pressups' ORDER BY date").map((r) => [r.date, r.value] as never))

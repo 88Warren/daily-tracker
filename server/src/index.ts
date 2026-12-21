@@ -21,6 +21,10 @@ import importRouter from './routes/import'
 import exportRouter from './routes/export'
 import settingsRouter from './routes/settings'
 import trendsRouter from './routes/trends'
+import backupRouter from './routes/backup'
+import mealsRouter from './routes/meals'
+import barcodeRouter from './routes/barcode'
+import { startBackupSchedule } from './utils/backup'
 
 dotenv.config()
 
@@ -81,6 +85,9 @@ app.use('/api/import',      importRouter)
 app.use('/api/export',      exportRouter)
 app.use('/api/settings',    settingsRouter)
 app.use('/api/trends',      trendsRouter)
+app.use('/api/backup',      backupRouter)
+app.use('/api/meals',       mealsRouter)
+app.use('/api/barcode',     barcodeRouter)
 
 // ── SPA fallback (production) ─────────────────────────────────────────────────
 if (IS_PROD) {
@@ -96,6 +103,7 @@ if (require.main === module) {
   app.listen(PORT, () => {
     console.log(`Server running on http://localhost:${PORT}`)
   })
+  startBackupSchedule()
 }
 
 export default app

@@ -53,3 +53,29 @@ describe('GET /api/export', () => {
     expect(text('oauth_tokens.csv')).toBeNull()
   })
 })
+
+describe('meals and recipes export', () => {
+  afterEach(() => {
+    getDb().prepare("DELETE FROM meals WHERE name LIKE 'Test %'").run()
+  })
+
+  it('writes one row per ingredient with the meal details repeated, and keeps ingredient-less meals', async () => {
+    const db = getDb()
+    const m = db.prepare("INSERT INTO meals (kind, name, servings, method, source_url) VALUES ('recipe', 'Test Pancakes', 2, 'Mix, then fry', 'https://example.com/p')").run()
+    db.prepare("INSERT INTO meal_ingredients (meal_id, position, name, amount, unit, kcal, protein) VALUES (?, 0, 'Flour', 100, 'g', 364, 10), (?, 1, 'Egg', 2, 'each', 72, 6.3)")
+      .run(m.lastInsertRowid, m.lastInsertRowid)
+    db.prepare("INSERT INTO meals (kind, name, servings) VALUES ('meal', 'Test Empty', 1)").run()
+
+    const res = await request(app).get('/api/export').buffer(true).parse((r, cb) => {
+      const chunks: Buffer[] = []
+      r.on('data', (c: Buffer) => chunks.push(c))
+      r.on('end', () => cb(null, Buffer.concat(chunks)))
+    })
+    const csv = readZipEntry(res.body as Buffer, 'meals_and_recipes.csv')?.toString('utf8') ?? ''
+    expect(csv).toContain('type,name,servings,ingredient,amount,unit,kcal,protein_g,method,link')
+    expect(csv).toContain('recipe,Test Pancakes,2,Flour,100,g,364,10,Mix, then fry'.replace('Mix, then fry', '"Mix, then fry"') + ',https://example.com/p')
+    expect(csv).toContain('recipe,Test Pancakes,2,Egg,2,each,72,6.3')
+    expect(csv).toContain('meal,Test Empty,1,,,,,,,')
+    expect(readZipEntry(res.body as Buffer, 'README.txt')?.toString('utf8')).toContain('meals_and_recipes.csv')
+  })
+})

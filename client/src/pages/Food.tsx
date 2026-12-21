@@ -5,6 +5,10 @@ import { Modal } from '../components/Modal'
 import { getFood, getFoodLibrary, addFood, updateFood, deleteFood, setFoodDayConfirmed } from '../api/food'
 import { btnGold, btnGoldOutline, cardTitle } from '../styles/buttons'
 import { RING_SIZE } from '../components/ProgressRing'
+import { MealsPanel } from '../components/MealsPanel'
+import { BarcodeScan } from '../components/BarcodeScan'
+import type { ScanResult } from '../components/BarcodeScan'
+import { saveProduct } from '../api/barcode'
 import type { FoodEntry, FoodLibraryItem } from '../types'
 
 const gridStyle: React.CSSProperties = {
@@ -31,7 +35,15 @@ function capitalise(name: string): string {
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 
+type FoodTab = 'today' | 'meals' | 'recipes'
+const TABS: Array<{ key: FoodTab; label: string }> = [
+  { key: 'today', label: 'Today' },
+  { key: 'meals', label: 'Meals' },
+  { key: 'recipes', label: 'Recipes' },
+]
+
 export function Food() {
+  const [tab, setTab] = useState<FoodTab>('today')
   const today = format(new Date(), 'yyyy-MM-dd')
   const [entries, setEntries] = useState<FoodEntry[]>([])
   const [library, setLibrary] = useState<FoodLibraryItem[]>([])
@@ -92,6 +104,33 @@ export function Food() {
 
   return (
     <main style={layoutStyle}>
+      <div role="tablist" aria-label="Food" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+        {TABS.map((t) => (
+          <button
+            key={t.key}
+            role="tab"
+            aria-selected={tab === t.key}
+            onClick={() => setTab(t.key)}
+            style={tab === t.key ? tabActiveStyle : tabStyle}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab !== 'today' && (
+        <>
+          {confirmed && <p style={{ ...mutedStyle, margin: 0 }}>Today is saved. Reopen the day on the Today tab to add food.</p>}
+          <MealsPanel
+            kind={tab === 'meals' ? 'meal' : 'recipe'}
+            date={today}
+            locked={confirmed}
+            onLogged={() => { load(); setTab('today') }}
+          />
+        </>
+      )}
+
+      {tab === 'today' && (<>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
         <button onClick={() => setAddOpen(true)} disabled={confirmed} style={{ ...btnGold, opacity: confirmed ? 0.5 : 1, cursor: confirmed ? 'not-allowed' : 'pointer' }}>
           Add food
@@ -125,6 +164,8 @@ export function Food() {
           ))}
         </div>
       )}
+
+      </>)}
 
       {/* Add modal */}
       <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add food">
@@ -198,12 +239,17 @@ function FoodForm({ initial, library, loggedToday, onSave, onCancel }: {
   const [protein, setProtein] = useState(initial?.protein_g != null ? String(initial.protein_g) : '')
   const [saving, setSaving] = useState(false)
   const [picked, setPicked] = useState(false)
+  // A scanned product: its barcode, and its values per 100 g so the amount eaten can change them
+  const [scanOpen, setScanOpen] = useState(false)
+  const [barcode, setBarcode] = useState<string | null>(null)
+  const [per100, setPer100] = useState<{ kcal: number; protein: number } | null>(null)
+  const [servingG, setServingG] = useState<number | null>(null)
   const nameRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => { nameRef.current?.focus() }, [])
 
   const query = name.trim().toLowerCase()
-  const suggestions = !library || picked || query === ''
+  const suggestions = !library || picked || barcode !== null || query === ''
     ? []
     : library.filter((f) => f.name.toLowerCase().includes(query)).slice(0, 6)
 
@@ -213,6 +259,32 @@ function FoodForm({ initial, library, loggedToday, onSave, onCancel }: {
     setKcal(String(f.kcal))
     setProtein(String(f.protein_g))
     setPicked(true)
+  }
+
+  function handleScan(r: ScanResult) {
+    setBarcode(r.barcode)
+    const p = r.product
+    if (p?.name) setName(capitalise(p.name))
+    setServingG(p?.serving_g ?? null)
+    if (p && p.kcal_per_100g !== null && p.protein_per_100g !== null) {
+      const amount = p.serving_g ?? 100
+      setPer100({ kcal: p.kcal_per_100g, protein: p.protein_per_100g })
+      setGrams(String(amount))
+      setKcal(String(Math.round((p.kcal_per_100g * amount) / 100)))
+      setProtein(String(Math.round(((p.protein_per_100g * amount) / 100) * 10) / 10))
+    } else {
+      setPer100(null)
+    }
+  }
+
+  // Changing the amount eaten re-works the calories and protein from the scanned product
+  function changeGrams(value: string) {
+    setGrams(value)
+    const g = parseFloat(value)
+    if (per100 && g > 0) {
+      setKcal(String(Math.round((per100.kcal * g) / 100)))
+      setProtein(String(Math.round(((per100.protein * g) / 100) * 10) / 10))
+    }
   }
 
   function clearPick() {
@@ -238,6 +310,17 @@ function FoodForm({ initial, library, loggedToday, onSave, onCancel }: {
         kcal: parseFloat(kcal),
         protein_g: parseFloat(protein),
       })
+      // Remember the product so the next scan finds it, with any values you corrected
+      const g = parseFloat(grams)
+      if (barcode && (per100 || g > 0)) {
+        await saveProduct({
+          barcode,
+          name: capitalise(name),
+          kcal_per_100g: per100?.kcal ?? Math.round(((parseFloat(kcal) / g) * 100) * 10) / 10,
+          protein_per_100g: per100?.protein ?? Math.round(((parseFloat(protein) / g) * 100) * 10) / 10,
+          serving_g: servingG,
+        }).catch(() => { /* the food is saved; the barcode just is not remembered */ })
+      }
     } finally {
       setSaving(false)
     }
@@ -249,6 +332,16 @@ function FoodForm({ initial, library, loggedToday, onSave, onCancel }: {
 
   return (
     <>
+      {!initial && (
+        <button type="button" onClick={() => setScanOpen(true)} style={btnGoldOutline}>
+          {barcode ? 'Scan a different barcode' : 'Scan a barcode'}
+        </button>
+      )}
+      {barcode && (
+        <p style={{ ...mutedStyle, margin: 0 }}>
+          Barcode {barcode}.{per100 ? ' Change the quantity and the calories and protein follow.' : ' Enter the calories and protein by hand and they will be remembered for this barcode.'}
+        </p>
+      )}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         <input ref={nameRef} type="text" value={name} readOnly={picked} onChange={(e) => setName(e.target.value)} onKeyDown={onKey} placeholder="Food name" autoComplete="off" style={{ ...inputStyle, ...(picked ? { opacity: 0.75 } : {}) }} onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }} onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }} />
         {picked && <button type="button" onClick={clearPick} style={chipBtn}>Change</button>}
@@ -270,15 +363,16 @@ function FoodForm({ initial, library, loggedToday, onSave, onCancel }: {
           Already logged today. Saving will update that entry.
         </p>
       )}
-      <input type="number" value={grams} onChange={(e) => setGrams(e.target.value)} onKeyDown={onKey} placeholder="Quantity (g) — optional" min={0} style={inputStyle} onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }} onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }} />
-      <input type="number" value={kcal} onChange={(e) => setKcal(e.target.value)} onKeyDown={onKey} placeholder="Calories (kcal)" min={0} style={inputStyle} onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }} onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }} />
-      <input type="number" value={protein} onChange={(e) => setProtein(e.target.value)} onKeyDown={onKey} placeholder="Protein (g)" min={0} style={inputStyle} onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }} onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }} />
+      <input type="number" value={grams} onChange={(e) => changeGrams(e.target.value)} onKeyDown={onKey} placeholder="Quantity (g) — optional" min={0} style={inputStyle} onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }} onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }} />
+      <input type="number" value={kcal} onChange={(e) => { setKcal(e.target.value); setPer100(null) }} onKeyDown={onKey} placeholder="Calories (kcal)" min={0} style={inputStyle} onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }} onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }} />
+      <input type="number" value={protein} onChange={(e) => { setProtein(e.target.value); setPer100(null) }} onKeyDown={onKey} placeholder="Protein (g)" min={0} style={inputStyle} onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }} onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }} />
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
         <button onClick={onCancel} disabled={saving} style={btnGoldOutline}>Cancel</button>
         <button onClick={handleSubmit} disabled={!canSave || saving} style={{ ...btnGold, opacity: canSave && !saving ? 1 : 0.5, cursor: canSave && !saving ? 'pointer' : 'not-allowed' }}>
           {saving ? 'Saving…' : 'Save'}
         </button>
       </div>
+      <BarcodeScan open={scanOpen} onClose={() => setScanOpen(false)} onResult={handleScan} />
     </>
   )
 }
@@ -293,6 +387,14 @@ function SkeletonCard() {
 
 // ── Styles ────────────────────────────────────────────────────────────────────
 
+const tabStyle: React.CSSProperties = {
+  border: '1px solid var(--color-border)', borderRadius: 'var(--radius-full)', background: 'var(--color-surface)',
+  color: 'var(--color-text-secondary)', padding: '8px 4px', fontSize: 'var(--text-sm)', fontWeight: 500,
+  cursor: 'pointer', fontFamily: 'var(--font-sans)',
+}
+const tabActiveStyle: React.CSSProperties = {
+  ...tabStyle, background: 'var(--color-accent-light)', borderColor: 'var(--color-accent)', color: 'var(--color-accent-dark)', fontWeight: 700,
+}
 const mutedStyle: React.CSSProperties = {
   color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)',
 }

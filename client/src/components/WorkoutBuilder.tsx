@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { format } from 'date-fns'
+import { differenceInCalendarDays, format, parseISO } from 'date-fns'
 import { Card } from './Card'
 import { Modal } from './Modal'
 import type { BestSet } from '../api/workouts'
@@ -20,6 +20,8 @@ import {
   deleteProgramme,
 } from '../api/programmes'
 import { getExerciseLists, getUsedExercises, createCustomExercise, editExercise, deleteCustomExercise } from '../api/exercises'
+import { BODY_PARTS, bodyPartsFor } from '../utils/bodyParts'
+import type { BodyPart } from '../utils/bodyParts'
 import type { WorkoutSet, Programme, ProgrammeDay, CustomExercise, ExerciseUnit, UsedExercise } from '../types'
 
 // ── Programme data ────────────────────────────────────────────────────────────
@@ -248,6 +250,11 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
   // Built-in names renamed away, and every name found in logged sets or programmes
   const [hiddenEx, setHiddenEx] = useState<Set<string>>(new Set())
   const [usedEx, setUsedEx] = useState<UsedExercise[]>([])
+  const [savedParts, setSavedParts] = useState<Record<string, BodyPart[]>>({})
+  // Body-part filter on the exercise list and on the picker ('untagged' finds exercises with none)
+  const [libPart, setLibPart] = useState<PartFilterValue>(null)
+  const [pickerPart, setPickerPart] = useState<PartFilterValue>(null)
+  const [editParts, setEditParts] = useState<BodyPart[]>([])
 
   // Edit-exercise modal (any exercise: rename, targets, reps or seconds)
   const [editOpen, setEditOpen] = useState(false)
@@ -268,7 +275,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
 
   function loadExerciseLists() {
     getExerciseLists()
-      .then((r) => { setCustomEx(r.exercises); setHiddenEx(new Set(r.hidden)) })
+      .then((r) => { setCustomEx(r.exercises); setHiddenEx(new Set(r.hidden)); setSavedParts(r.bodyParts) })
       .catch(() => { /* built-in list still works */ })
     getUsedExercises().then(setUsedEx).catch(() => { /* optional */ })
   }
@@ -504,6 +511,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
     setEditReps(String(m.reps))
     setEditKg(m.kg != null ? String(m.kg) : '')
     setEditUnit(m.unit)
+    setEditParts(bodyPartsFor(name, savedParts))
     setEditError('')
     setEditOpen(true)
   }
@@ -526,6 +534,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
         kg: editKg ? parseFloat(editKg) : null,
         unit: editUnit,
         builtin: editBuiltin,
+        body_parts: editParts,
       })
       loadExerciseLists()
       if (renamed) {
@@ -681,12 +690,42 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
   )
   const customNames = new Set(customEx.map((e) => e.name))
   const usedNames = new Set(usedEx.map((e) => e.name))
-  const filteredLib = allEx.filter((n) =>
-    n.toLowerCase().includes(libQuery.toLowerCase())
-  )
-  const filteredPicker = allEx.filter((n) =>
-    n.toLowerCase().includes(pickerQuery.toLowerCase())
-  )
+  const lastDoneBy = useMemo(() => {
+    const m: Record<string, string | null> = {}
+    usedEx.forEach((e) => { m[e.name] = e.last_date })
+    return m
+  }, [usedEx])
+  const partsOf = (name: string) => bodyPartsFor(name, savedParts)
+
+  // Matches the name or a body part ("biceps"); with a body part chosen, the exercises you have
+  // not done for longest come first and the ones never logged come last
+  function searchExercises(query: string, part: PartFilterValue): string[] {
+    const q = query.trim().toLowerCase()
+    const found = allEx.filter((n) => {
+      const parts = partsOf(n)
+      if (part === 'untagged' ? parts.length > 0 : part !== null && !parts.includes(part)) return false
+      return !q || n.toLowerCase().includes(q) || parts.some((p) => p.toLowerCase().includes(q))
+    })
+    if (part === null || part === 'untagged') return found
+    return [...found].sort((a, b) => {
+      const da = lastDoneBy[a] ?? null
+      const db = lastDoneBy[b] ?? null
+      if (da === db) return a.localeCompare(b)
+      if (da === null) return 1
+      if (db === null) return -1
+      return da < db ? -1 : 1
+    })
+  }
+  const filteredLib = searchExercises(libQuery, libPart)
+  const filteredPicker = searchExercises(pickerQuery, pickerPart)
+
+  // Second line under an exercise name: its muscle groups and when it was last logged
+  const exerciseDetail = (name: string) => {
+    const parts = partsOf(name).join(', ')
+    const last = lastDoneBy[name]
+    const when = last ? `done ${daysAgoLabel(last)}` : 'not logged yet'
+    return parts ? `${parts} · ${when}` : when
+  }
 
   return (
     <section>
@@ -827,6 +866,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
                     else {
                       setPickerSlot(slotIdx)
                       setPickerQuery('')
+                      setPickerPart(null)
                       setPickerOpen(true)
                       setLogTarget(null)
                     }
@@ -986,6 +1026,24 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
           </label>
         </div>
         <UnitToggle value={editUnit} onChange={setEditUnit} />
+        <div>
+          <span style={{ ...labelStyle, display: 'block', marginBottom: 6 }}>Body parts</span>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {BODY_PARTS.map((p) => {
+              const on = editParts.includes(p)
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setEditParts((cur) => (on ? cur.filter((x) => x !== p) : BODY_PARTS.filter((x) => x === p || cur.includes(x))))}
+                  style={{ ...(on ? selectedChipStyle : chipStyle), padding: '4px 10px' }}
+                >
+                  {p}
+                </button>
+              )
+            })}
+          </div>
+        </div>
         {editName.trim() !== editFrom && (
           <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', margin: 0 }}>
             The new name is also applied to sets you have already logged and to your programmes.
@@ -1262,6 +1320,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
           style={{ ...inputStyle, marginBottom: 8 }}
           autoFocus
         />
+        <PartFilter value={pickerPart} onChange={setPickerPart} />
         <div style={{ maxHeight: 300, overflowY: 'auto' }}>
           {pickerQuery.trim() && !allEx.some((n) => n.toLowerCase() === pickerQuery.trim().toLowerCase()) && (
             <button
@@ -1286,8 +1345,12 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
                   in workout
                 </span>
               )}
+              <small style={detailStyle}>{exerciseDetail(name)}</small>
             </button>
           ))}
+          {filteredPicker.length === 0 && (
+            <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', margin: '8px 0' }}>No exercises match.</p>
+          )}
         </div>
       </Modal>
 
@@ -1296,7 +1359,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
         <div style={{ padding: '10px 0 4px' }}>
           <h2 style={panelTitleStyle}>Exercises</h2>
           <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', marginTop: 2 }}>
-            Tap a name to log it, or Edit to rename it or count it in seconds.
+            Tap a name to log it. Pick a body part to find one you haven't done for a while, or Edit to rename it, change its body parts or count it in seconds.
           </p>
           <button onClick={() => openNewExercise()} style={{ ...linkBtnStyle, marginTop: 6 }}>+ Add exercise</button>
         </div>
@@ -1308,6 +1371,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
           onChange={(e) => setLibQuery(e.target.value)}
           style={{ ...inputStyle, margin: '8px 0' }}
         />
+        <PartFilter value={libPart} onChange={setLibPart} />
 
         <div style={{ maxHeight: 320, overflowY: 'auto' }}>
           {filteredLib.map((name) => (
@@ -1322,6 +1386,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
                     in workout
                   </span>
                 )}
+                <small style={detailStyle}>{exerciseDetail(name)}</small>
               </button>
               <button
                 onClick={() => openEdit(name)}
@@ -1341,6 +1406,9 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
               )}
             </div>
           ))}
+          {filteredLib.length === 0 && (
+            <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', margin: '8px 0' }}>No exercises match.</p>
+          )}
         </div>
       </Card>
     </section>
@@ -1348,6 +1416,49 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
 }
 
 // ── Sub-components ─────────────────────────────────────────────────────────────
+
+type PartFilterValue = BodyPart | 'untagged' | null
+
+/** "3 days ago" style label for the date an exercise was last logged. */
+function daysAgoLabel(date: string): string {
+  const days = differenceInCalendarDays(new Date(), parseISO(date))
+  if (days <= 0) return 'today'
+  if (days === 1) return 'yesterday'
+  if (days < 14) return `${days} days ago`
+  if (days < 60) return `${Math.round(days / 7)} weeks ago`
+  return `${Math.round(days / 30)} months ago`
+}
+
+/** Tap a body part to show only its exercises; tap it again to clear. */
+function PartFilter({ value, onChange }: { value: PartFilterValue; onChange: (v: PartFilterValue) => void }) {
+  const options: Array<{ key: PartFilterValue; label: string }> = [
+    ...BODY_PARTS.map((p) => ({ key: p as PartFilterValue, label: p })),
+    { key: 'untagged', label: 'No body part' },
+  ]
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '0 0 8px' }} role="group" aria-label="Filter by body part">
+      {options.map((o) => (
+        <button
+          key={o.label}
+          type="button"
+          onClick={() => onChange(value === o.key ? null : o.key)}
+          aria-pressed={value === o.key}
+          style={{ ...(value === o.key ? selectedChipStyle : chipStyle), padding: '4px 10px', fontSize: 'var(--text-xs)' }}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+const detailStyle: React.CSSProperties = {
+  display: 'block',
+  color: 'var(--color-text-muted)',
+  fontSize: 'var(--text-xs)',
+  marginTop: 2,
+  fontWeight: 400,
+}
 
 function UnitToggle({ value, onChange }: { value: ExerciseUnit; onChange: (u: ExerciseUnit) => void }) {
   return (

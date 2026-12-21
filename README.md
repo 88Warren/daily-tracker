@@ -51,6 +51,18 @@ npm test --workspace=server
 
 ---
 
+## Backups
+
+While the server runs it copies the whole database to `backups/tracker-backup.db` inside the database folder (`/data/backups` in Docker) once a day, and 10 seconds after start-up if there is no backup or it is over a day old. Each backup is built in a temporary file, checked with SQLite's integrity check, then moved over the old one, so there is only ever one backup file and a failed run leaves the last good one in place. It is about the size of the database, under 1 MB at the moment.
+
+Settings > Backup shows when it last ran, can back up straight away, and downloads the backup as a `.db` file.
+
+The backup sits on the same volume as the database. It protects against bad data and corruption, not against losing the server, so download a copy now and then and keep it somewhere else.
+
+To restore: stop the app, copy the backup file over `tracker.db`, delete `tracker.db-wal` and `tracker.db-shm` if they exist, then start the app.
+
+---
+
 ## What's tracked
 
 The five bottom tabs provide daily food, water, press-ups, alcohol, and activity logging; a configurable four-day workout plan and set log; body-weight and body-fat trends; monthly/yearly summaries; and a book/audiobook list.
@@ -69,6 +81,10 @@ Past data can be added one entry at a time, pasted from notes, or imported from 
 | Workout sets | `date, exercise, kg, reps` (blank kg is bodyweight) |
 
 Dates can be `2026-06-29` or `29/06/2026`. A file saved by a spreadsheet set to US English (`12/31/2026`) is detected from its dates and read month first; a file mixing both styles is refused. Rows already in the app are skipped, so a file can be imported twice safely. For running and walking there is also a "Replace what the app has on the same days" option: for each date and type in the file, the app's entries are swapped for the file's (for example a precise Strava export over rounded entries). Other days are not changed. The export on the Settings page (a zip of CSVs) writes these 8 files in the same format, so an export from one copy of the app imports straight into another.
+
+Food has three tabs: Today, Meals and Recipes. A meal or recipe is a list of ingredients (grams, millilitres, or items such as 1 egg) with the servings it makes, and optionally a method and a link. Logging it adds one line to the day with the calories and protein copied at that moment, so editing it later never changes a day already logged. The export includes them as `meals_and_recipes.csv` (one row per ingredient; calories and protein are per 100 g or 100 ml, or per item for "each"). This file is not read back by the importer.
+
+Add food and the ingredient rows have a barcode scan. Products are looked up in the [Open Food Facts](https://world.openfoodfacts.org) database through the server. A barcode you enter by hand is remembered, and so are corrections to a found product; your saved version is used before Open Food Facts on the next scan. The camera reader uses the browser's built-in `BarcodeDetector` (Chrome on Android). Browsers without it, and any browser on a page that is not HTTPS (apart from localhost), can type the barcode number instead.
 
 Tracker data is stored in the server's SQLite database. The `/api/daily-log` endpoint reads all tracker records, and `PUT /api/daily-log/:key` saves a date, `settings`, or `books` record.
 

@@ -8,6 +8,7 @@ afterEach(() => {
   db.prepare("DELETE FROM workout_sets WHERE date LIKE '2031-%'").run()
   db.prepare("DELETE FROM workout_programmes WHERE name LIKE 'Test %'").run()
   db.prepare("DELETE FROM hidden_exercises WHERE name LIKE 'Test %'").run()
+  db.prepare("DELETE FROM exercise_body_parts WHERE name LIKE 'Test %' OR name LIKE 'Renamed %'").run()
 })
 
 describe('custom exercises', () => {
@@ -101,5 +102,24 @@ describe('GET /api/exercises/used', () => {
     expect(byName['Test Partner']).toBeDefined()
     expect(byName['Test Slotted']).toBeDefined()
     expect(byName['']).toBeUndefined()
+  })
+})
+
+describe('exercise body parts', () => {
+  it('saves chosen muscle groups, drops unknown ones, and keeps them through a rename', async () => {
+    await request(app).put('/api/exercises/edit').send({ name: 'Test Pull', body_parts: ['Biceps', 'Back', 'Nonsense'] })
+    let list = await request(app).get('/api/exercises')
+    expect(list.body.body_parts['Test Pull']).toEqual(['Back', 'Biceps'])
+
+    // Renaming without sending muscle groups carries them over
+    await request(app).put('/api/exercises/edit').send({ name: 'Test Pull', new_name: 'Renamed Pull' })
+    list = await request(app).get('/api/exercises')
+    expect(list.body.body_parts['Test Pull']).toBeUndefined()
+    expect(list.body.body_parts['Renamed Pull']).toEqual(['Back', 'Biceps'])
+
+    // An empty list is saved as "none", different from never having chosen
+    await request(app).put('/api/exercises/edit').send({ name: 'Renamed Pull', body_parts: [] })
+    list = await request(app).get('/api/exercises')
+    expect(list.body.body_parts['Renamed Pull']).toEqual([])
   })
 })

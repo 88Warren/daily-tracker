@@ -5,6 +5,14 @@ const router = Router()
 
 type Unit = 'reps' | 'seconds'
 
+const BODY_PARTS = ['Back', 'Chest', 'Abs', 'Delts', 'Rear delts', 'Biceps', 'Triceps', 'Glutes', 'Quads', 'Hamstrings', 'Calves']
+
+// Keeps only known muscle groups, once each, in the standard order
+function cleanParts(v: unknown): string[] {
+  if (!Array.isArray(v)) return []
+  return BODY_PARTS.filter((p) => v.includes(p))
+}
+
 function posInt(v: unknown, fallback: number, max: number): number {
   const n = Math.round(Number(v))
   return Number.isFinite(n) && n >= 1 && n <= max ? n : fallback
@@ -29,7 +37,10 @@ router.get('/', (_req: Request, res: Response) => {
   const db = getDb()
   const exercises = db.prepare('SELECT * FROM custom_exercises ORDER BY name COLLATE NOCASE').all()
   const hidden = (db.prepare('SELECT name FROM hidden_exercises').all() as Array<{ name: string }>).map((r) => r.name)
-  res.json({ exercises, hidden })
+  const tagRows = db.prepare('SELECT name, parts FROM exercise_body_parts').all() as Array<{ name: string; parts: string }>
+  const body_parts: Record<string, string[]> = {}
+  for (const r of tagRows) body_parts[r.name] = r.parts ? r.parts.split(',') : []
+  res.json({ exercises, hidden, body_parts })
 })
 
 // GET /api/exercises/used — every exercise name that appears in logged sets (including as a
@@ -100,7 +111,7 @@ router.post('/', (req: Request, res: Response) => {
 })
 
 // PUT /api/exercises/edit — change any exercise, built-in or not.
-// Body: { name, new_name?, sets?, reps?, kg?, unit?, builtin? }
+// Body: { name, new_name?, sets?, reps?, kg?, unit?, builtin?, body_parts? }
 // Renaming also renames it in logged sets (and superset partners) and in every programme, so
 // nothing is orphaned. Built-in names (builtin: true) are hidden from the list after a rename.
 router.put('/edit', (req: Request, res: Response) => {
@@ -143,7 +154,18 @@ router.put('/edit', (req: Request, res: Response) => {
       db.prepare('INSERT INTO custom_exercises (name, sets, reps, kg, unit) VALUES (?, ?, ?, ?, ?)')
         .run(newName, sets, reps, kg, unit)
     }
+    if (Array.isArray(req.body?.body_parts)) {
+      db.prepare(`INSERT INTO exercise_body_parts (name, parts) VALUES (?, ?)
+                  ON CONFLICT(name) DO UPDATE SET parts = excluded.parts`)
+        .run(newName, cleanParts(req.body.body_parts).join(','))
+    }
     if (!renaming) return
+    // Muscle groups follow the exercise to its new name (unless new ones were just saved above)
+    const oldTags = db.prepare('SELECT parts FROM exercise_body_parts WHERE name = ?').get(name) as { parts: string } | undefined
+    if (oldTags) {
+      db.prepare('DELETE FROM exercise_body_parts WHERE name = ?').run(name)
+      db.prepare('INSERT OR IGNORE INTO exercise_body_parts (name, parts) VALUES (?, ?)').run(newName, oldTags.parts)
+    }
     if (req.body?.builtin === true) {
       db.prepare('INSERT OR IGNORE INTO hidden_exercises (name) VALUES (?)').run(name)
     }
