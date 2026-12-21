@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Card } from './Card'
 import { ProgressRing, RING_SIZE, RING_STROKE } from './ProgressRing'
 import { ServerNotice } from './CardGrid'
@@ -19,9 +19,9 @@ export function useWeeklyGoals() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
 
-  useEffect(() => {
+  const reload = useCallback(() => {
     const today = format(new Date(), 'yyyy-MM-dd')
-    Promise.all([getWeeklyGoals(), getDrinks(today)])
+    return Promise.all([getWeeklyGoals(), getDrinks(today)])
       .then(([goalsData, drinksData]) => {
         setGoals(goalsData.goals)
         setWeekStart(goalsData.week_start)
@@ -32,7 +32,9 @@ export function useWeeklyGoals() {
       .finally(() => setLoading(false))
   }, [])
 
-  return { goals, drinkFreeDays, weekStart, weekEnd, loading, error }
+  useEffect(() => { reload() }, [reload])
+
+  return { goals, drinkFreeDays, weekStart, weekEnd, loading, error, reload }
 }
 
 export type WeeklyGoalsState = ReturnType<typeof useWeeklyGoals>

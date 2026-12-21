@@ -3,6 +3,66 @@ import { getDb } from '../db/database'
 
 const router = Router()
 
+// ── Date and day-total helpers (UTC, so results never shift with the server's time zone) ──
+const round2 = (n: number) => Math.round(n * 100) / 100
+
+function addDaysIso(day: string, n: number): string {
+  const d = new Date(day + 'T12:00:00Z')
+  d.setUTCDate(d.getUTCDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+
+/** Monday of the week containing `day`. */
+function mondayOf(day: string): string {
+  const dow = (new Date(day + 'T12:00:00Z').getUTCDay() + 6) % 7
+  return addDaysIso(day, -dow)
+}
+
+interface DayTotals { drinks: number; units: number; drink_free: boolean }
+
+/** Drinks, units and drink-free flag for every day from start to end that has anything logged. */
+function dayTotals(start: string, end: string): Map<string, DayTotals> {
+  const db = getDb()
+  const out = new Map<string, DayTotals>()
+  const get = (d: string) => {
+    let t = out.get(d)
+    if (!t) { t = { drinks: 0, units: 0, drink_free: false }; out.set(d, t) }
+    return t
+  }
+  const drinks = db
+    .prepare('SELECT date, COUNT(*) AS n, SUM(units) AS units FROM drink_entries WHERE date >= ? AND date <= ? GROUP BY date')
+    .all(start, end) as Array<{ date: string; n: number; units: number }>
+  for (const r of drinks) { const t = get(r.date); t.drinks += r.n; t.units += r.units }
+  const habits = db
+    .prepare(`SELECT date, habit_key, SUM(value) AS value FROM habit_logs
+              WHERE habit_key IN ('alcohol_units', 'drink_free') AND date >= ? AND date <= ? GROUP BY date, habit_key`)
+    .all(start, end) as Array<{ date: string; habit_key: string; value: number }>
+  for (const h of habits) {
+    const t = get(h.date)
+    if (h.habit_key === 'alcohol_units') t.units += h.value
+    else if (h.value >= 1) t.drink_free = true
+  }
+  return out
+}
+
+function sumDays(totals: Map<string, DayTotals>, start: string, end: string) {
+  let drinks = 0, units = 0, dfd = 0
+  for (let d = start; d <= end; d = addDaysIso(d, 1)) {
+    const t = totals.get(d)
+    if (!t) continue
+    drinks += t.drinks
+    units += t.units
+    if (t.drink_free) dfd++
+  }
+  return { drinks, units: round2(units), drink_free_days: dfd }
+}
+
+function weeklyTarget(): number {
+  const row = getDb().prepare("SELECT value FROM app_settings WHERE key = 'alcohol_weekly_target'").get() as { value: string } | undefined
+  const n = Number(row?.value)
+  return Number.isFinite(n) && n > 0 ? n : 14
+}
+
 // GET /api/drinks?date=2025-01-01
 router.get('/', (req: Request, res: Response) => {
   const db = getDb()
@@ -84,6 +144,143 @@ router.delete('/:id', (req: Request, res: Response) => {
   }
   db.prepare('DELETE FROM drink_entries WHERE id = ?').run(id)
   res.json({ deleted: true, id: Number(id) })
+})
+
+// GET /api/drinks/week?date=2025-01-01 — the Monday-to-Sunday week containing `date`,
+// one row per day with its drinks, units and drink-free flag
+router.get('/week', (req: Request, res: Response) => {
+  const db = getDb()
+  const date = (req.query.date as string) || new Date().toISOString().slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(new Date(date + 'T12:00:00Z').getTime())) {
+    res.status(400).json({ error: 'date must be YYYY-MM-DD' })
+    return
+  }
+  // UTC maths throughout so the week never shifts with the server's time zone
+  const anchor = new Date(date + 'T12:00:00Z')
+  const dow = (anchor.getUTCDay() + 6) % 7 // Monday = 0
+  const dates: string[] = []
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(anchor)
+    d.setUTCDate(anchor.getUTCDate() - dow + i)
+    dates.push(d.toISOString().slice(0, 10))
+  }
+  const ws = dates[0]
+  const we = dates[6]
+
+  const entries = db
+    .prepare('SELECT * FROM drink_entries WHERE date >= ? AND date <= ? ORDER BY created_at, id')
+    .all(ws, we) as Array<{ date: string; units: number }>
+  const habitRows = db
+    .prepare(`SELECT date, habit_key, value FROM habit_logs
+              WHERE habit_key IN ('alcohol_units', 'drink_free') AND date >= ? AND date <= ?`)
+    .all(ws, we) as Array<{ date: string; habit_key: string; value: number }>
+
+  const days = dates.map((d) => {
+    const dayEntries = entries.filter((e) => e.date === d)
+    // Units typed straight into the old daily habit have no drink rows, but still count
+    const legacyUnits = habitRows
+      .filter((h) => h.date === d && h.habit_key === 'alcohol_units')
+      .reduce((sum, h) => sum + h.value, 0)
+    const units = dayEntries.reduce((sum, e) => sum + e.units, 0) + legacyUnits
+    const drinkFree = habitRows.some((h) => h.date === d && h.habit_key === 'drink_free' && h.value === 1)
+    return {
+      date: d,
+      entries: dayEntries,
+      drinks: dayEntries.length,
+      units: Math.round(units * 100) / 100,
+      legacy_units: Math.round(legacyUnits * 100) / 100,
+      drink_free: drinkFree,
+    }
+  })
+
+  const targetRow = db.prepare("SELECT value FROM app_settings WHERE key = 'alcohol_weekly_target'").get() as { value: string } | undefined
+  const target = Number(targetRow?.value)
+
+  res.json({
+    week_start: ws,
+    week_end: we,
+    days,
+    total_drinks: days.reduce((s, d) => s + d.drinks, 0),
+    total_units: Math.round(days.reduce((s, d) => s + d.units, 0) * 100) / 100,
+    drink_free_days: days.filter((d) => d.drink_free).length,
+    weekly_target: Number.isFinite(target) && target > 0 ? target : 14,
+  })
+})
+
+// GET /api/drinks/month?month=2025-03 — a calendar month: every day, each Monday-to-Sunday week
+// touching it (with a change against the week before), and the year so far against the yearly goal
+router.get('/month', (req: Request, res: Response) => {
+  const month = (req.query.month as string) || new Date().toISOString().slice(0, 7)
+  if (!/^\d{4}-\d{2}$/.test(month) || isNaN(new Date(month + '-01T12:00:00Z').getTime())) {
+    res.status(400).json({ error: 'month must be YYYY-MM' })
+    return
+  }
+  const db = getDb()
+  const first = month + '-01'
+  const next = new Date(first + 'T12:00:00Z')
+  next.setUTCMonth(next.getUTCMonth() + 1)
+  const last = addDaysIso(next.toISOString().slice(0, 10), -1)
+  const prevLast = addDaysIso(first, -1)
+  const prevFirst = prevLast.slice(0, 7) + '-01'
+  const year = Number(month.slice(0, 4))
+
+  // One query covering the week before the first week (for its arrow) through the last week
+  const firstMonday = mondayOf(first)
+  const lastSunday = addDaysIso(mondayOf(last), 6)
+  const totals = dayTotals(addDaysIso(firstMonday, -7), lastSunday)
+
+  const days: Array<{ date: string } & DayTotals> = []
+  for (let d = first; d <= last; d = addDaysIso(d, 1)) {
+    const t = totals.get(d)
+    days.push({ date: d, drinks: t?.drinks ?? 0, units: round2(t?.units ?? 0), drink_free: t?.drink_free ?? false })
+  }
+
+  const weeks: Array<{ week_start: string; week_end: string; drinks: number; units: number; drink_free_days: number; change: 'up' | 'down' | 'same' }> = []
+  for (let ws = firstMonday; ws <= last; ws = addDaysIso(ws, 7)) {
+    const we = addDaysIso(ws, 6)
+    const cur = sumDays(totals, ws, we)
+    const prev = sumDays(totals, addDaysIso(ws, -7), addDaysIso(ws, -1))
+    weeks.push({
+      week_start: ws,
+      week_end: we,
+      ...cur,
+      change: cur.units > prev.units ? 'up' : cur.units < prev.units ? 'down' : 'same',
+    })
+  }
+
+  const cur = sumDays(totals, first, last)
+  const prevTotals = dayTotals(prevFirst, prevLast)
+  const prev = sumDays(prevTotals, prevFirst, prevLast)
+
+  // Year so far, up to the end of this month, against the yearly alcohol goal (units below target)
+  const ytd = sumDays(dayTotals(`${year}-01-01`, last), `${year}-01-01`, last)
+  const targetRow = db.prepare("SELECT target FROM goal_targets WHERE year = ? AND goal_key = 'alcohol_units'").get(year) as { target: number } | undefined
+  const yearTarget = targetRow?.target && targetRow.target > 0 ? targetRow.target : 400
+  const today = new Date().toISOString().slice(0, 10)
+  const paceEnd = today < last ? today : last
+  const daysInYear = (Date.UTC(year + 1, 0, 1) - Date.UTC(year, 0, 1)) / 86400000
+  const dayOfYear = paceEnd < `${year}-01-01`
+    ? 0
+    : Math.round((Date.UTC(year, Number(paceEnd.slice(5, 7)) - 1, Number(paceEnd.slice(8, 10))) - Date.UTC(year, 0, 1)) / 86400000) + 1
+
+  res.json({
+    month,
+    month_start: first,
+    month_end: last,
+    days,
+    weeks,
+    ...cur,
+    previous: { month: prevFirst.slice(0, 7), ...prev },
+    year: {
+      year,
+      units: ytd.units,
+      drinks: ytd.drinks,
+      drink_free_days: ytd.drink_free_days,
+      target: yearTarget,
+      pace_units: round2((yearTarget * dayOfYear) / daysInYear),
+    },
+    weekly_target: weeklyTarget(),
+  })
 })
 
 // GET /api/drinks/weekly-units?year=2025 — for yearly alcohol goal

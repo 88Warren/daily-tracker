@@ -26,7 +26,7 @@ const PRESETS: DrinkPreset[] = [
   { name: 'Spirit',         ml: 25,  abv: 40  },
 ]
 
-function calcUnits(ml: number, abv: number): number {
+export function calcUnits(ml: number, abv: number): number {
   return (ml * abv) / 1000
 }
 
@@ -165,7 +165,7 @@ export function AlcoholLog({ date }: AlcoholLogProps) {
 
 // ── Add drink form (inside Modal) ─────────────────────────────────────────────
 
-function AddDrinkForm({ onSave, onCancel }: {
+export function AddDrinkForm({ onSave, onCancel }: {
   onSave: (name: string, ml: number, abv: number) => void
   onCancel: () => void
 }) {

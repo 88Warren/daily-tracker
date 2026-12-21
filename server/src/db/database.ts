@@ -225,6 +225,14 @@ export function initDb(): void {
       created_at  TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `)
+  // How an exercise is counted: 'reps' or 'seconds' (e.g. dead hangs)
+  try { db.exec(`ALTER TABLE custom_exercises ADD COLUMN unit TEXT NOT NULL DEFAULT 'reps'`) } catch { /* already exists */ }
+  db.exec(`
+    -- Built-in exercises the user has renamed or removed from the list (the old name is hidden)
+    CREATE TABLE IF NOT EXISTS hidden_exercises (
+      name        TEXT PRIMARY KEY COLLATE NOCASE
+    );
+  `)
   db.exec(`
     -- Training programmes: a named list of days, each with exercise slots (days stored as JSON)
     CREATE TABLE IF NOT EXISTS workout_programmes (

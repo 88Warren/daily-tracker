@@ -112,6 +112,50 @@ export interface DrinksResponse {
   drink_free_days: number
 }
 
+export interface DrinkWeekDay {
+  date: string
+  entries: DrinkEntry[]
+  drinks: number
+  units: number
+  /** Units from the old daily habit, which have no individual drinks to show. */
+  legacy_units: number
+  drink_free: boolean
+}
+
+export interface DrinkWeekResponse {
+  week_start: string
+  week_end: string
+  days: DrinkWeekDay[]
+  total_drinks: number
+  total_units: number
+  drink_free_days: number
+  weekly_target: number
+}
+
+export interface DrinkMonthWeek {
+  week_start: string
+  week_end: string
+  drinks: number
+  units: number
+  drink_free_days: number
+  /** Units compared with the week before. */
+  change: 'up' | 'down' | 'same'
+}
+
+export interface DrinkMonthResponse {
+  month: string
+  month_start: string
+  month_end: string
+  days: Array<{ date: string; drinks: number; units: number; drink_free: boolean }>
+  weeks: DrinkMonthWeek[]
+  drinks: number
+  units: number
+  drink_free_days: number
+  previous: { month: string; drinks: number; units: number; drink_free_days: number }
+  year: { year: number; units: number; drinks: number; drink_free_days: number; target: number; pace_units: number }
+  weekly_target: number
+}
+
 // ── Activities ────────────────────────────────────────────────────────────────
 
 export interface ActivityEntry {
@@ -352,10 +396,23 @@ export interface Programme {
   days: ProgrammeDay[]
 }
 
+export type ExerciseUnit = 'reps' | 'seconds'
+
 export interface CustomExercise {
   id: number
   name: string
   sets: number
   reps: number
   kg: number | null
+  /** What the "reps" number counts: repetitions or seconds (e.g. dead hangs). */
+  unit: ExerciseUnit
+}
+
+/** An exercise name seen in logged sets or programmes, with its most recent set. */
+export interface UsedExercise {
+  name: string
+  count: number
+  last_date: string | null
+  last_kg: number | null
+  last_reps: number | null
 }

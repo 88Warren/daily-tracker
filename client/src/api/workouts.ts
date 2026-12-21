@@ -11,6 +11,20 @@ export async function getWorkoutHistory(exercise: string, limit = 10): Promise<W
   return res.data
 }
 
+export interface BestSet {
+  date: string
+  kg: number | null
+  reps: number
+  /** Assisted exercise: the weight is help given, so lighter is better and BW is the goal. */
+  assisted: boolean
+}
+
+/** Each exercise's best set logged before `before`. */
+export async function getBestSets(before: string): Promise<Record<string, BestSet>> {
+  const res = await api.get<{ best: Record<string, BestSet> }>('/workouts/best', { params: { before } })
+  return res.data.best
+}
+
 export async function addWorkoutSet(payload: {
   date?: string
   exercise: string

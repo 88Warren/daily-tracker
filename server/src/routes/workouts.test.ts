@@ -76,3 +76,53 @@ describe('workout days', () => {
     expect(res.body.days[0].sets).toHaveLength(1)
   })
 })
+
+describe('GET /api/workouts/best', () => {
+  afterEach(() => {
+    getDb().prepare("DELETE FROM workout_sets WHERE date LIKE '2032-%'").run()
+  })
+
+  it('gives each exercise its heaviest earlier set, preferring more reps at the same weight', async () => {
+    getDb().prepare(`
+      INSERT INTO workout_sets (date, exercise, kg, reps) VALUES
+        ('2032-01-01', 'Test Press', 40, 5),
+        ('2032-01-08', 'Test Press', 35, 10),
+        ('2032-01-09', 'Test Press', 40, 7),
+        ('2032-01-10', 'Test Press', 40, 6),
+        ('2032-01-08', 'Test Hang', NULL, 30),
+        ('2032-01-09', 'Test Hang', NULL, 45),
+        ('2032-01-09', 'Test Dip', NULL, 12),
+        ('2032-01-09', 'Test Dip', 5, 8),
+        ('2032-01-15', 'Test Press', 50, 3)
+    `).run()
+
+    const res = await request(app).get('/api/workouts/best?before=2032-01-15')
+    expect(res.status).toBe(200)
+    // The 15th itself is excluded: this is the record to beat on that day
+    expect(res.body.best['Test Press']).toEqual({ date: '2032-01-09', kg: 40, reps: 7, assisted: false })
+    expect(res.body.best['Test Hang']).toEqual({ date: '2032-01-09', kg: null, reps: 45, assisted: false })
+    expect(res.body.best['Test Dip']).toEqual({ date: '2032-01-09', kg: 5, reps: 8, assisted: false })
+
+    const later = await request(app).get('/api/workouts/best?before=2032-02-01')
+    expect(later.body.best['Test Press']).toMatchObject({ date: '2032-01-15', kg: 50 })
+  })
+
+  it('treats the lightest weight as best on assisted exercises, and bodyweight as the goal', async () => {
+    getDb().prepare(`
+      INSERT INTO workout_sets (date, exercise, kg, reps) VALUES
+        ('2032-02-01', 'Test Assisted Pull Ups', 20, 8),
+        ('2032-02-08', 'Test Assisted Pull Ups', 9, 6),
+        ('2032-02-15', 'Test Assisted Pull Ups', 9, 8),
+        ('2032-02-22', 'Test Assisted Pull Ups', 15, 12),
+        ('2032-02-01', 'Test Assisted Dips', 9, 10),
+        ('2032-02-08', 'Test Assisted Dips', NULL, 3)
+    `).run()
+    const res = await request(app).get('/api/workouts/best?before=2032-03-01')
+    expect(res.body.best['Test Assisted Pull Ups']).toEqual({ date: '2032-02-15', kg: 9, reps: 8, assisted: true })
+    expect(res.body.best['Test Assisted Dips']).toEqual({ date: '2032-02-08', kg: null, reps: 3, assisted: true })
+  })
+
+  it('rejects a bad date', async () => {
+    expect((await request(app).get('/api/workouts/best?before=soon')).status).toBe(400)
+  })
+})

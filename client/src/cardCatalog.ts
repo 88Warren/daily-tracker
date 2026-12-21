@@ -25,6 +25,7 @@ export const BUILT_IN_CARDS: CatalogCard[] = [
   { id: 'week:run_miles',        label: 'Run miles',        group: 'week' },
   { id: 'week:walk_miles',       label: 'Walk miles',       group: 'week' },
   { id: 'week:weights_sessions', label: 'Weights sessions', group: 'week' },
+  { id: 'week:alcohol',           label: 'Alcohol week log', group: 'week' },
   { id: 'week:drink_free',       label: 'Drink-free days',  group: 'week' },
 
   // Month
@@ -34,6 +35,7 @@ export const BUILT_IN_CARDS: CatalogCard[] = [
   { id: 'body:fat_chart',      label: 'Body fat history',  group: 'month' },
   { id: 'month:trelai_parkrun',  label: 'Trelai parkruns',  group: 'month' },
   { id: 'month:tourist_parkrun', label: 'Tourist parkruns', group: 'month' },
+  { id: 'month:alcohol',        label: 'Alcohol',           group: 'month' },
   { id: 'month:books',         label: 'Books',             group: 'month' },
   { id: 'month:audiobooks',    label: 'Audiobooks',        group: 'month' },
 

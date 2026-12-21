@@ -2,9 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { format } from 'date-fns'
 import { Card } from './Card'
 import { Modal } from './Modal'
+import type { BestSet } from '../api/workouts'
 import {
   getWorkouts,
   getWorkoutHistory,
+  getBestSets,
   addWorkoutSet,
   deleteWorkoutSet,
   saveWorkoutNote,
@@ -17,8 +19,8 @@ import {
   activateProgramme,
   deleteProgramme,
 } from '../api/programmes'
-import { getCustomExercises, createCustomExercise, deleteCustomExercise } from '../api/exercises'
-import type { WorkoutSet, Programme, ProgrammeDay, CustomExercise } from '../types'
+import { getExerciseLists, getUsedExercises, createCustomExercise, editExercise, deleteCustomExercise } from '../api/exercises'
+import type { WorkoutSet, Programme, ProgrammeDay, CustomExercise, ExerciseUnit, UsedExercise } from '../types'
 
 // ── Programme data ────────────────────────────────────────────────────────────
 
@@ -104,15 +106,16 @@ const EXTRA_EXERCISES: Array<[string, number | null]> = [
 ]
 
 // Build a flat meta lookup: name → { sets, reps, kg, note }
-const META: Record<string, { sets: number; reps: number; kg: number | null; note: string }> = {}
+interface ExerciseMeta { sets: number; reps: number; kg: number | null; note: string; unit: ExerciseUnit }
+const META: Record<string, ExerciseMeta> = {}
 PROGRAMME.forEach((day) => {
   day.exercises.forEach((ex) => {
-    META[ex.name] = { sets: ex.sets, reps: ex.reps, kg: ex.kg, note: ex.note }
-    if (ex.alt) META[ex.alt] = { sets: ex.sets, reps: ex.reps, kg: ex.kgAlt, note: ex.note }
+    META[ex.name] = { sets: ex.sets, reps: ex.reps, kg: ex.kg, note: ex.note, unit: 'reps' }
+    if (ex.alt) META[ex.alt] = { sets: ex.sets, reps: ex.reps, kg: ex.kgAlt, note: ex.note, unit: 'reps' }
   })
 })
 EXTRA_EXERCISES.forEach(([name, kg]) => {
-  if (!META[name]) META[name] = { sets: 3, reps: 10, kg, note: '' }
+  if (!META[name]) META[name] = { sets: 3, reps: 10, kg, note: '', unit: 'reps' }
 })
 
 function allExercises(): string[] {
@@ -240,22 +243,51 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
   const [newExKg, setNewExKg] = useState('')
   const [newExError, setNewExError] = useState('')
   const [newExBusy, setNewExBusy] = useState(false)
+  const [newExUnit, setNewExUnit] = useState<ExerciseUnit>('reps')
+
+  // Built-in names renamed away, and every name found in logged sets or programmes
+  const [hiddenEx, setHiddenEx] = useState<Set<string>>(new Set())
+  const [usedEx, setUsedEx] = useState<UsedExercise[]>([])
+
+  // Edit-exercise modal (any exercise: rename, targets, reps or seconds)
+  const [editOpen, setEditOpen] = useState(false)
+  const [editFrom, setEditFrom] = useState('')
+  const [editBuiltin, setEditBuiltin] = useState(false)
+  const [editName, setEditName] = useState('')
+  const [editSets, setEditSets] = useState('3')
+  const [editReps, setEditReps] = useState('10')
+  const [editKg, setEditKg] = useState('')
+  const [editUnit, setEditUnit] = useState<ExerciseUnit>('reps')
+  const [editError, setEditError] = useState('')
+  const [editBusy, setEditBusy] = useState(false)
 
   // Library search
   const [libQuery, setLibQuery] = useState('')
 
   const kgRef = useRef<HTMLInputElement>(null)
 
-  useEffect(() => {
-    getCustomExercises().then(setCustomEx).catch(() => { /* built-in list still works */ })
-  }, [])
+  function loadExerciseLists() {
+    getExerciseLists()
+      .then((r) => { setCustomEx(r.exercises); setHiddenEx(new Set(r.hidden)) })
+      .catch(() => { /* built-in list still works */ })
+    getUsedExercises().then(setUsedEx).catch(() => { /* optional */ })
+  }
 
-  // Built-in targets plus any user-created exercises
+  useEffect(() => { loadExerciseLists() }, [])
+
+  // Targets: names found in history (lowest), then built-ins, then user-created or edited exercises
   const meta = useMemo(() => {
-    const m: Record<string, { sets: number; reps: number; kg: number | null; note: string }> = { ...META }
-    customEx.forEach((e) => { m[e.name] = { sets: e.sets, reps: e.reps, kg: e.kg, note: '' } })
+    const m: Record<string, ExerciseMeta> = {}
+    usedEx.forEach((e) => {
+      m[e.name] = { sets: 3, reps: e.last_reps && e.last_reps > 0 ? e.last_reps : 10, kg: e.last_kg, note: '', unit: 'reps' }
+    })
+    Object.assign(m, META)
+    customEx.forEach((e) => { m[e.name] = { sets: e.sets, reps: e.reps, kg: e.kg, note: '', unit: e.unit ?? 'reps' } })
     return m
-  }, [customEx])
+  }, [customEx, usedEx])
+
+  const unitOf = (name: string): ExerciseUnit => meta[name]?.unit ?? 'reps'
+  const countLabel = (name: string, n: number) => (unitOf(name) === 'seconds' ? `${n} s` : String(n))
 
   // Load programmes (seed the first one if there are none yet)
   useEffect(() => {
@@ -276,6 +308,16 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
     })()
     return () => { cancelled = true }
   }, [])
+
+  // Heaviest set ever logged for each exercise before this day: the record to beat, shown beside each slot
+  const [bestBy, setBestBy] = useState<Record<string, BestSet>>({})
+  useEffect(() => {
+    let cancelled = false
+    getBestSets(today)
+      .then((r) => { if (!cancelled) setBestBy(r) })
+      .catch(() => { if (!cancelled) setBestBy({}) })
+    return () => { cancelled = true }
+  }, [today])
 
   // Load sets for today
   useEffect(() => {
@@ -421,6 +463,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
     setNewExSets('3')
     setNewExReps('10')
     setNewExKg('')
+    setNewExUnit('reps')
     setNewExError('')
     setPickerOpen(false)
     setNewExOpen(true)
@@ -440,6 +483,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
         sets: parseInt(newExSets) || 3,
         reps: parseInt(newExReps) || 10,
         kg: newExKg ? parseFloat(newExKg) : null,
+        unit: newExUnit,
       })
       setCustomEx((prev) => [...prev, created])
       if (newExSlot !== null) placeExercise(newExSlot, created.name)
@@ -448,6 +492,55 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
       setNewExError('Could not save the exercise. Check the server and try again.')
     } finally {
       setNewExBusy(false)
+    }
+  }
+
+  function openEdit(name: string) {
+    const m = meta[name] || { sets: 3, reps: 10, kg: null, note: '', unit: 'reps' as ExerciseUnit }
+    setEditFrom(name)
+    setEditBuiltin(allExercises().includes(name))
+    setEditName(name)
+    setEditSets(String(m.sets))
+    setEditReps(String(m.reps))
+    setEditKg(m.kg != null ? String(m.kg) : '')
+    setEditUnit(m.unit)
+    setEditError('')
+    setEditOpen(true)
+  }
+
+  async function handleSaveEdit() {
+    const name = editName.trim().replace(/\s+/g, ' ')
+    if (!name || editBusy) return
+    const renamed = name !== editFrom
+    if (renamed && allEx.some((n) => n.toLowerCase() === name.toLowerCase() && n.toLowerCase() !== editFrom.toLowerCase())) {
+      setEditError('That exercise already exists.')
+      return
+    }
+    setEditBusy(true)
+    try {
+      await editExercise({
+        name: editFrom,
+        new_name: name,
+        sets: parseInt(editSets) || 3,
+        reps: parseInt(editReps) || 10,
+        kg: editKg ? parseFloat(editKg) : null,
+        unit: editUnit,
+        builtin: editBuiltin,
+      })
+      loadExerciseLists()
+      if (renamed) {
+        // Programme slots and logged sets were renamed on the server, so refresh them here
+        const [list, day, last] = await Promise.all([getProgrammes(), getWorkouts(today), getBestSets(today)])
+        setProgrammes(list)
+        setSets(day.sets)
+        setBestBy(last)
+      }
+      setEditOpen(false)
+    } catch (err) {
+      const status = (err as { response?: { status?: number } }).response?.status
+      setEditError(status === 409 ? 'That exercise already exists.' : 'Could not save the exercise. Check the server and try again.')
+    } finally {
+      setEditBusy(false)
     }
   }
 
@@ -464,7 +557,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
   // Open log sheet for an exercise
   async function openLog(name: string) {
     if (confirmed) return
-    const m = meta[name] || { sets: 3, reps: 10, kg: null, note: '' }
+    const m = meta[name] || { sets: 3, reps: 10, kg: null, note: '', unit: 'reps' as ExerciseUnit }
     setLogTarget(name)
     setLogSets(String(m.sets))
     setLogReps(String(m.reps))
@@ -485,7 +578,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
         const dateLabel = prev.date === format(new Date(), 'yyyy-MM-dd')
           ? 'Today'
           : `Last time (${format(new Date(prev.date + 'T12:00'), 'd MMM')})`
-        setLogHint(`${dateLabel}: ${prev.kg != null ? prev.kg + ' kg' : 'BW'} × ${prev.reps}`)
+        setLogHint(`${dateLabel}: ${prev.kg != null ? prev.kg + ' kg' : 'BW'} × ${countLabel(name, prev.reps)}`)
         setLogKg(prev.kg != null ? String(prev.kg) : '')
         setLogReps(String(prev.reps))
       } else if (m.kg != null) {
@@ -570,18 +663,24 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
   const canSaveDay = sets.length > 0 || note.trim().length > 0
 
   const setsForExercise = (name: string) => sets.filter((s) => s.exercise === name)
-  const formatSet = (s: WorkoutSet) => `${s.kg != null ? s.kg + ' kg' : 'BW'} × ${s.reps}${s.single_leg ? ' single leg' : ''}`
+  const formatSet = (s: WorkoutSet) => `${s.kg != null ? s.kg + ' kg' : 'BW'} × ${countLabel(s.exercise, s.reps)}${s.single_leg ? ' single leg' : ''}`
   const formatSetFull = (s: WorkoutSet) =>
     formatSet(s) +
     (s.superset_with
-      ? ` + ${s.superset_with} ${s.superset_kg != null ? s.superset_kg + ' kg' : 'BW'} × ${s.superset_reps ?? s.reps}`
+      ? ` + ${s.superset_with} ${s.superset_kg != null ? s.superset_kg + ' kg' : 'BW'} × ${countLabel(s.superset_with, s.superset_reps ?? s.reps)}`
       : '')
 
+  // Built-ins (minus renamed ones), your own, and anything ever logged or put in a programme
   const allEx = useMemo(
-    () => Array.from(new Set([...allExercises(), ...customEx.map((e) => e.name)])).sort((a, b) => a.localeCompare(b)),
-    [customEx],
+    () => Array.from(new Set([
+      ...allExercises().filter((n) => !hiddenEx.has(n)),
+      ...customEx.map((e) => e.name),
+      ...usedEx.map((e) => e.name),
+    ])).sort((a, b) => a.localeCompare(b)),
+    [customEx, usedEx, hiddenEx],
   )
   const customNames = new Set(customEx.map((e) => e.name))
+  const usedNames = new Set(usedEx.map((e) => e.name))
   const filteredLib = allEx.filter((n) =>
     n.toLowerCase().includes(libQuery.toLowerCase())
   )
@@ -737,7 +836,12 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
                     <>
                       <span>{name}</span>
                       <small style={{ display: 'block', color: 'var(--color-text-muted)', fontSize: 'var(--text-xs)', marginTop: 2 }}>
-                        {m?.note || `${m?.sets} × ${m?.reps}`}
+                        {m?.note || `${m?.sets} × ${countLabel(name, m?.reps ?? 0)}`}
+                        {bestBy[name] && (
+                          <span style={{ color: 'var(--color-accent-dark)' }}>
+                            {` · Best: ${bestBy[name].kg != null ? bestBy[name].kg + (bestBy[name].assisted ? ' kg assist' : ' kg') : 'BW'} × ${countLabel(name, bestBy[name].reps)}`}
+                          </span>
+                        )}
                         {done.length > 0 && `, done: ${done.map((x) => formatSet(x).replace(' single leg', ' SL') + (x.superset_with ? ' SS' : '')).join(', ')}`}
                       </small>
                     </>
@@ -831,7 +935,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
             <input type="number" inputMode="numeric" value={newExSets} onChange={(e) => setNewExSets(e.target.value)} style={inputStyle} />
           </label>
           <label style={labelStyle}>
-            Reps
+            {newExUnit === 'seconds' ? 'Seconds' : 'Reps'}
             <input type="number" inputMode="numeric" value={newExReps} onChange={(e) => setNewExReps(e.target.value)} style={inputStyle} />
           </label>
           <label style={labelStyle}>
@@ -839,6 +943,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
             <input type="number" inputMode="decimal" step="0.1" value={newExKg} onChange={(e) => setNewExKg(e.target.value)} style={inputStyle} placeholder="BW" />
           </label>
         </div>
+        <UnitToggle value={newExUnit} onChange={setNewExUnit} />
         {newExError && (
           <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', margin: 0 }}>{newExError}</p>
         )}
@@ -850,6 +955,53 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
             style={{ ...goldBtnStyle, opacity: !newExName.trim() || newExBusy ? 0.5 : 1 }}
           >
             {newExBusy ? 'Saving…' : newExSlot !== null ? 'Add to slot' : 'Add exercise'}
+          </button>
+        </div>
+      </Modal>
+
+      {/* ── Edit exercise modal ── */}
+      <Modal open={editOpen} onClose={() => setEditOpen(false)} title="Edit exercise">
+        <label style={labelStyle}>
+          Name
+          <input
+            value={editName}
+            onChange={(e) => { setEditName(e.target.value); setEditError('') }}
+            maxLength={80}
+            style={inputStyle}
+            autoFocus
+          />
+        </label>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+          <label style={labelStyle}>
+            Sets
+            <input type="number" inputMode="numeric" value={editSets} onChange={(e) => setEditSets(e.target.value)} style={inputStyle} />
+          </label>
+          <label style={labelStyle}>
+            {editUnit === 'seconds' ? 'Seconds' : 'Reps'}
+            <input type="number" inputMode="numeric" value={editReps} onChange={(e) => setEditReps(e.target.value)} style={inputStyle} />
+          </label>
+          <label style={labelStyle}>
+            kg
+            <input type="number" inputMode="decimal" step="0.1" value={editKg} onChange={(e) => setEditKg(e.target.value)} style={inputStyle} placeholder="BW" />
+          </label>
+        </div>
+        <UnitToggle value={editUnit} onChange={setEditUnit} />
+        {editName.trim() !== editFrom && (
+          <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', margin: 0 }}>
+            The new name is also applied to sets you have already logged and to your programmes.
+          </p>
+        )}
+        {editError && (
+          <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', margin: 0 }}>{editError}</p>
+        )}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 4 }}>
+          <button onClick={() => setEditOpen(false)} style={outlineBtnStyle}>Cancel</button>
+          <button
+            onClick={handleSaveEdit}
+            disabled={!editName.trim() || editBusy}
+            style={{ ...goldBtnStyle, opacity: !editName.trim() || editBusy ? 0.5 : 1 }}
+          >
+            {editBusy ? 'Saving…' : 'Save'}
           </button>
         </div>
       </Modal>
@@ -965,7 +1117,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
               />
             </label>
             <label style={labelStyle}>
-              Reps
+              {unitOf(logTarget) === 'seconds' ? 'Seconds' : 'Reps'}
               <input
                 type="number"
                 inputMode="numeric"
@@ -1023,7 +1175,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
                     />
                   </label>
                   <label style={labelStyle}>
-                    Reps
+                    {unitOf(logSuperset) === 'seconds' ? 'Seconds' : 'Reps'}
                     <input
                       type="number"
                       inputMode="numeric"
@@ -1144,7 +1296,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
         <div style={{ padding: '10px 0 4px' }}>
           <h2 style={panelTitleStyle}>Exercises</h2>
           <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', marginTop: 2 }}>
-            Tap a name to log it.
+            Tap a name to log it, or Edit to rename it or count it in seconds.
           </p>
           <button onClick={() => openNewExercise()} style={{ ...linkBtnStyle, marginTop: 6 }}>+ Add exercise</button>
         </div>
@@ -1171,7 +1323,14 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
                   </span>
                 )}
               </button>
-              {customNames.has(name) && (
+              <button
+                onClick={() => openEdit(name)}
+                style={{ ...linkBtnStyle, padding: '0 8px' }}
+                aria-label={`Edit ${name}`}
+              >
+                Edit
+              </button>
+              {customNames.has(name) && !usedNames.has(name) && (
                 <button
                   onClick={() => handleDeleteExercise(customEx.find((e) => e.name === name)!)}
                   style={clearBtnStyle}
@@ -1189,6 +1348,24 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
 }
 
 // ── Sub-components ─────────────────────────────────────────────────────────────
+
+function UnitToggle({ value, onChange }: { value: ExerciseUnit; onChange: (u: ExerciseUnit) => void }) {
+  return (
+    <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 'var(--text-sm)' }}>
+      <span style={{ color: 'var(--color-text-secondary)' }}>Counted in</span>
+      {(['reps', 'seconds'] as const).map((u) => (
+        <button
+          key={u}
+          type="button"
+          onClick={() => onChange(u)}
+          style={value === u ? selectedChipStyle : chipStyle}
+        >
+          {u === 'reps' ? 'Reps' : 'Seconds'}
+        </button>
+      ))}
+    </div>
+  )
+}
 
 function SkeletonSlot() {
   return (

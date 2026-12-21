@@ -140,6 +140,36 @@ router.get('/history', (req: Request, res: Response) => {
   res.json({ exercise, sets: rows })
 })
 
+// GET /api/workouts/best?before=2025-01-31
+// For every exercise, its best set logged before that date. Normally that is the heaviest
+// (bodyweight counts as lightest). For assisted exercises (name contains "assisted") the weight
+// is the help given, so the best is the lightest, with bodyweight (no help) beating any weight.
+// Ties on weight go to the set with more reps, then to the earlier date.
+const isAssisted = (exercise: string) => /\bassisted\b/i.test(exercise)
+
+router.get('/best', (req: Request, res: Response) => {
+  const db = getDb()
+  const before = (req.query.before as string) || new Date().toISOString().slice(0, 10)
+  if (!DATE_RE.test(before)) {
+    res.status(400).json({ error: 'before must be YYYY-MM-DD' })
+    return
+  }
+  const rows = db
+    .prepare('SELECT exercise, date, kg, reps FROM workout_sets WHERE date < ? ORDER BY date, id')
+    .all(before) as Array<{ exercise: string; date: string; kg: number | null; reps: number }>
+  const best: Record<string, { date: string; kg: number | null; reps: number; assisted: boolean }> = {}
+  for (const r of rows) {
+    const assisted = isAssisted(r.exercise)
+    // Higher score is better. Bodyweight (null or 0 help) is the goal on assisted exercises.
+    const score = (kg: number | null) => (assisted ? -(kg ?? 0) : kg ?? -1)
+    const cur = best[r.exercise]
+    const better = cur && score(r.kg) > score(cur.kg)
+    const moreReps = cur && score(r.kg) === score(cur.kg) && r.reps > cur.reps
+    if (!cur || better || moreReps) best[r.exercise] = { date: r.date, kg: r.kg, reps: r.reps, assisted }
+  }
+  res.json({ before, best })
+})
+
 // GET /api/workouts/range?start=2025-01-01&end=2025-01-31
 router.get('/range', (req: Request, res: Response) => {
   const db = getDb()

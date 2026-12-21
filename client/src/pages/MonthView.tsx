@@ -4,6 +4,7 @@ import { useBodyMetrics, bodyItems } from '../components/BodyMetrics'
 import { useMonthlyTracking, trackingItems } from '../components/MonthlyTracking'
 import { useCustomGoals, customMonthItems } from '../components/CustomGoals'
 import { useBookLog, bookItems } from '../components/BookLog'
+import { MonthAlcohol } from '../components/MonthAlcohol'
 import { SettingsButton } from '../components/SettingsButton'
 import { PeriodButtons } from '../components/PeriodButtons'
 import { format } from 'date-fns'
@@ -46,12 +47,12 @@ export function MonthView() {
         page="month"
         items={[
           ...bodyItems(body),
+          { id: 'month:alcohol', size: 'full', node: <MonthAlcohol /> },
           ...trackingItems(tracking),
           ...customMonthItems(custom),
           ...bookItems(books),
         ]}
         loading={body.loading || tracking.loading || books.loading}
-        equalHeight
       />
       {books.modal}
       {tracking.modal}

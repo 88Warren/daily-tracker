@@ -3,6 +3,7 @@ import { CardGrid } from '../components/CardGrid'
 import { useWeeklyGoals, weeklyGoalItems } from '../components/WeeklyGoals'
 import { useCustomGoals, customWeekItems } from '../components/CustomGoals'
 import { SettingsButton } from '../components/SettingsButton'
+import { WeekAlcohol } from '../components/WeekAlcohol'
 import { PeriodButtons } from '../components/PeriodButtons'
 import { format } from 'date-fns'
 
@@ -46,7 +47,11 @@ export function WeekView() {
 
       <CardGrid
         page="week"
-        items={[...weeklyGoalItems(weekly), ...customWeekItems(custom)]}
+        items={[
+          ...weeklyGoalItems(weekly),
+          { id: 'week:alcohol', size: 'full', node: <WeekAlcohol onChange={weekly.reload} /> },
+          ...customWeekItems(custom),
+        ]}
         loading={weekly.loading}
       />
     </main>
