@@ -169,6 +169,8 @@ export interface DrinkEntry {
   ml: number
   abv: number
   units: number
+  /** Calories in this drink. Null when none were recorded, which counts as 0. */
+  kcal: number | null
   created_at: string
 }
 
@@ -178,11 +180,14 @@ export interface SavedDrink {
   name: string
   ml: number
   abv: number
+  kcal: number | null
 }
 
 export interface DrinksResponse {
   date: string
   entries: DrinkEntry[]
+  /** Calories in the day's drinks, counted in the day's calories. */
+  kcal_total: number
   week_start: string
   week_end: string
   weekly_units: number

@@ -11,6 +11,7 @@ export type ImportSource =
   | 'weights_sessions'
   | 'workout_sets'
   | 'meals_and_recipes'
+  | 'year_in_review'
 
 export interface ImportSummary {
   source: ImportSource

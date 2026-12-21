@@ -3,8 +3,9 @@ import { getDb } from '../db/database'
 import { parseParkrunNote } from '../utils/parkrunNote'
 import {
   IMPORT_KINDS, ImportKind, ColumnError, KM_PER_MILE,
-  parseRunningWalking, parseBooks, parseDates, parseDrinks, parseBodyMetrics, parseParkruns, parseWorkoutSets, parseMeals,
+  parseRunningWalking, parseBooks, parseDates, parseDrinks, parseBodyMetrics, parseParkruns, parseWorkoutSets, parseMeals, parseYearReview,
 } from '../utils/csvImport'
+import { saveExternal } from '../utils/yearReview'
 import { saveIngredients } from './meals'
 
 const router = Router()
@@ -141,8 +142,8 @@ function planFor(db: Database, kind: ImportKind, text: string, opts: PlanOptions
         dates: fresh.map((r) => r.date),
         warnings,
         write: () => {
-          const ins = db.prepare("INSERT INTO drink_entries (date, name, ml, abv, units, source) VALUES (?, 'Drinks', 0, 0, ?, ?)")
-          for (const r of fresh) ins.run(r.date, r.units, SOURCE)
+          const ins = db.prepare("INSERT INTO drink_entries (date, name, ml, abv, units, kcal, source) VALUES (?, 'Drinks', 0, 0, ?, ?, ?)")
+          for (const r of fresh) ins.run(r.date, r.units, r.kcal, SOURCE)
           // A day with drinks must not stay marked drink-free
           const clear = db.prepare("UPDATE habit_logs SET value = 0 WHERE date = ? AND habit_key = 'drink_free'")
           for (const d of new Set(fresh.map((r) => r.date))) clear.run(d)
@@ -252,6 +253,26 @@ function planFor(db: Database, kind: ImportKind, text: string, opts: PlanOptions
             const id = Number(ins.run(m.kind, m.name, m.servings, m.method, m.link).lastInsertRowid)
             saveIngredients(db, id, m.ingredients)
           }
+        },
+      }
+    }
+    case 'year_in_review': {
+      const { records, warnings } = parseYearReview(text)
+      // A service already filled in for that year is left as it is, so typed-in numbers are never overwritten
+      const have = new Set(
+        (db.prepare('SELECT year, service FROM year_reviews').all() as Array<{ year: number; service: string }>).map((r) => `${r.year}|${r.service}`),
+      )
+      const fresh = records.filter((r) => !have.has(`${r.year}|${r.service}`))
+      return {
+        counts: {
+          services: fresh.length,
+          values: fresh.reduce((n, r) => n + Object.keys(r.values).length, 0),
+          already_in_app: records.length - fresh.length,
+        },
+        dates: [],
+        warnings,
+        write: () => {
+          for (const r of fresh) saveExternal(r.year, r.service, r.values)
         },
       }
     }

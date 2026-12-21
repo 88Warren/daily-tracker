@@ -26,6 +26,7 @@ import mealsRouter from './routes/meals'
 import barcodeRouter from './routes/barcode'
 import { startBackupSchedule } from './utils/backup'
 import notificationsRouter from './routes/notifications'
+import reviewRouter from './routes/review'
 import { startReminderSchedule } from './utils/push'
 
 dotenv.config()
@@ -95,6 +96,7 @@ app.use('/api/backup',      backupRouter)
 app.use('/api/meals',       mealsRouter)
 app.use('/api/barcode',     barcodeRouter)
 app.use('/api/notifications', notificationsRouter)
+app.use('/api/review',      reviewRouter)
 
 // ── SPA fallback (production) ─────────────────────────────────────────────────
 if (IS_PROD) {

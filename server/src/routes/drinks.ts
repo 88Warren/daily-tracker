@@ -68,7 +68,7 @@ const MAX_QUANTITY = 20
 // GET /api/drinks/saved — drinks you have logged before (name, size, strength), most recent first
 router.get('/saved', (_req: Request, res: Response) => {
   const drinks = getDb()
-    .prepare('SELECT id, name, ml, abv FROM saved_drinks ORDER BY last_used DESC, id DESC LIMIT 40')
+    .prepare('SELECT id, name, ml, abv, kcal FROM saved_drinks ORDER BY last_used DESC, id DESC LIMIT 40')
     .all()
   res.json({ drinks })
 })
@@ -121,9 +121,13 @@ router.get('/', (req: Request, res: Response) => {
     WHERE habit_key = 'drink_free' AND value = 1 AND date >= ? AND date <= ?
   `).get(ws, we) as { count: number }
 
+  // Calories in the day's drinks. Drinks logged without calories count as 0.
+  const kcal = db.prepare('SELECT COALESCE(SUM(kcal), 0) AS total FROM drink_entries WHERE date = ?').get(date) as { total: number }
+
   res.json({
     date,
     entries,
+    kcal_total: Math.round(kcal.total),
     week_start: ws,
     week_end: we,
     weekly_units: (weeklyUnits?.total || 0) + (habitUnits?.total || 0),
@@ -132,9 +136,9 @@ router.get('/', (req: Request, res: Response) => {
 })
 
 // POST /api/drinks — log a drink
-// Body: { date?, name, ml, abv, units, quantity? }. units is for one drink; quantity (1 to 20, default 1)
-// adds that many separate drinks, so 2 pints counts as 2 drinks and either can be removed on its own.
-// A drink with a size and strength is remembered so it can be picked again next time.
+// Body: { date?, name, ml, abv, units, kcal?, quantity? }. units and kcal are for one drink; quantity (1 to 20,
+// default 1) adds that many separate drinks, so 2 pints counts as 2 drinks and either can be removed on its own.
+// A drink with a size and strength is remembered (with its calories) so it can be picked again next time.
 router.post('/', (req: Request, res: Response) => {
   const db = getDb()
   const { date, name, ml, abv, units, quantity } = req.body as {
@@ -144,6 +148,12 @@ router.post('/', (req: Request, res: Response) => {
     abv: number
     units: number
     quantity?: number
+  }
+  const rawKcal = (req.body as { kcal?: unknown }).kcal
+  const kcal = rawKcal === undefined || rawKcal === null || rawKcal === '' ? null : Number(rawKcal)
+  if (kcal !== null && (!Number.isFinite(kcal) || kcal < 0 || kcal > 5000)) {
+    res.status(400).json({ error: 'kcal must be a number from 0 to 5000' })
+    return
   }
   if (!name || units === undefined) {
     res.status(400).json({ error: 'name and units are required' })
@@ -155,19 +165,20 @@ router.post('/', (req: Request, res: Response) => {
     return
   }
   const entryDate = date || new Date().toISOString().slice(0, 10)
-  const insert = db.prepare('INSERT INTO drink_entries (date, name, ml, abv, units) VALUES (?, ?, ?, ?, ?)')
+  const insert = db.prepare('INSERT INTO drink_entries (date, name, ml, abv, units, kcal) VALUES (?, ?, ?, ?, ?, ?)')
   const firstId = db.transaction(() => {
     let first = 0
     for (let i = 0; i < count; i++) {
-      const r = insert.run(entryDate, name, ml ?? 0, abv ?? 0, units)
+      const r = insert.run(entryDate, name, ml ?? 0, abv ?? 0, units, kcal)
       if (i === 0) first = Number(r.lastInsertRowid)
     }
     const cleanName = String(name).trim().replace(/\s+/g, ' ').slice(0, 60)
     if (cleanName && Number(ml) > 0 && Number(abv) > 0) {
       db.prepare(`
-        INSERT INTO saved_drinks (name, ml, abv, last_used) VALUES (?, ?, ?, datetime('now'))
-        ON CONFLICT(name) DO UPDATE SET ml = excluded.ml, abv = excluded.abv, last_used = excluded.last_used
-      `).run(cleanName, Number(ml), Number(abv))
+        INSERT INTO saved_drinks (name, ml, abv, kcal, last_used) VALUES (?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(name) DO UPDATE SET ml = excluded.ml, abv = excluded.abv,
+          kcal = COALESCE(excluded.kcal, saved_drinks.kcal), last_used = excluded.last_used
+      `).run(cleanName, Number(ml), Number(abv), kcal)
     }
     return first
   })()

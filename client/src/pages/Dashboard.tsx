@@ -42,7 +42,7 @@ export function Dashboard() {
   const items: CardItem[] = [
     ...habit.filter((i) => i.id !== 'day:weights'),
     ...foodItems(food),
-    { id: 'day:alcohol', node: <AlcoholLog date={today} /> },
+    { id: 'day:alcohol', node: <AlcoholLog date={today} onChange={() => { food.reload() }} /> },
     ...habit.filter((i) => i.id === 'day:weights'),
     ...activityItems(activities),
     ...customDayItems(custom),

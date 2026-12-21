@@ -3,6 +3,7 @@ import { getDb } from '../db/database'
 import { createZip, toCsv, ZipFile } from '../utils/zip'
 import { parseParkrunNote } from '../utils/parkrunNote'
 import { formatDuration } from '../utils/csvImport'
+import { SERVICES, getExternal } from '../utils/yearReview'
 
 const router = Router()
 
@@ -16,7 +17,7 @@ const HABIT_FILES = ['water_ml', 'pressups', 'weights_session', 'drink_free']
 // Files written in the standard import format (see utils/csvImport.ts)
 const STANDARD_FILES = [
   'running_walking.csv', 'books.csv', 'alcohol_drink_free_days.csv', 'alcohol_drinks.csv',
-  'body_metrics.csv', 'parkruns.csv', 'weights_sessions.csv', 'workout_sets.csv', 'meals_and_recipes.csv',
+  'body_metrics.csv', 'parkruns.csv', 'weights_sessions.csv', 'workout_sets.csv', 'meals_and_recipes.csv', 'year_in_review.csv',
 ]
 
 export function buildExportFiles(): ZipFile[] {
@@ -29,8 +30,8 @@ export function buildExportFiles(): ZipFile[] {
   // ── Alcohol ──
   add(
     'alcohol_drinks.csv',
-    ['date', 'units'],
-    all('SELECT * FROM drink_entries ORDER BY date, id').map((r) => [r.date, r.units] as never),
+    ['date', 'units', 'kcal'],
+    all('SELECT * FROM drink_entries ORDER BY date, id').map((r) => [r.date, r.units, r.kcal] as never),
   )
   add(
     'alcohol_drink_free_days.csv',
@@ -121,6 +122,23 @@ export function buildExportFiles(): ZipFile[] {
     mealRows as never,
   )
   // kcal and protein_g are per 100 g or 100 ml, or per item when the unit is "each"
+
+  // ── Year in review numbers typed in from other services: one row per value ──
+  const reviewRows: Array<Array<string | number | null>> = []
+  const years = (all('SELECT DISTINCT year FROM year_reviews ORDER BY year') as Array<{ year: number }>).map((r) => r.year)
+  for (const year of years) {
+    const saved = getExternal(year)
+    for (const service of SERVICES) {
+      const data = saved[service.key]
+      if (!data) continue
+      for (const field of service.fields) {
+        const v = data.values[field.key]
+        if (v === undefined) continue
+        reviewRows.push([year, service.key, field.key, Array.isArray(v) ? v.join('\n') : v])
+      }
+    }
+  }
+  add('year_in_review.csv', ['year', 'service', 'field', 'value'], reviewRows as never)
 
   // ── Daily habits ──
   add('water.csv', ['date', 'ml'], all("SELECT date, value FROM habit_logs WHERE habit_key = 'water_ml' ORDER BY date").map((r) => [r.date, r.value] as never))

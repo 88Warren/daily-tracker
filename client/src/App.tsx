@@ -9,6 +9,7 @@ const YearView = lazy(() => import('./pages/YearView').then((m) => ({ default: m
 const History = lazy(() => import('./pages/History').then((m) => ({ default: m.History })))
 const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })))
 const Workout = lazy(() => import('./pages/Workout').then((m) => ({ default: m.Workout })))
+const YearReview = lazy(() => import('./pages/YearReview').then((m) => ({ default: m.YearReview })))
 const Food = lazy(() => import('./pages/Food').then((m) => ({ default: m.Food })))
 import { getSettings } from './api/settings'
 import './styles/global.css'
@@ -31,6 +32,7 @@ export default function App() {
           <Route path="/week"     element={<WeekView />} />
           <Route path="/month"    element={<MonthView />} />
           <Route path="/year"     element={<YearView />} />
+          <Route path="/review"   element={<YearReview />} />
           <Route path="/food"     element={<Food />} />
           <Route path="/workout"  element={<Workout />} />
           <Route path="/history"  element={<History />} />

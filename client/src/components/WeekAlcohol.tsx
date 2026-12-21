@@ -62,14 +62,14 @@ export function WeekAlcohol({ onChange }: { onChange?: () => void }) {
     setActionError(false)
   }
 
-  function handleSave(name: string, ml: number, abv: number, quantity: number) {
+  function handleSave(name: string, ml: number, abv: number, quantity: number, kcal?: number) {
     if (!selectedDay) return
     const date = selectedDay.date
     const wasDrinkFree = selectedDay.drink_free
     setAdding(false)
     mutate(async () => {
       if (wasDrinkFree) await upsertLog({ date, habit_key: 'drink_free', value: 0 })
-      await addDrink({ date, name, ml, abv, units: calcUnits(ml, abv), quantity })
+      await addDrink({ date, name, ml, abv, units: calcUnits(ml, abv), kcal, quantity })
     })
   }
 
@@ -280,7 +280,7 @@ function DayDetail({ day, busy, actionError, weekUnits, onDelete, onAdd, onDrink
         <div key={e.id} style={{ display: 'flex', alignItems: 'center', padding: '10px 0', borderTop: '1px solid var(--color-border)' }}>
           <span style={{ flex: 1, fontSize: 'var(--text-sm)' }}>{e.name}</span>
           <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginRight: 8 }}>
-            {e.ml > 0 || e.abv > 0 ? `${e.ml} ml, ${e.abv}%, ${units1(e.units)} u` : `${units1(e.units)} u`}
+            {(e.ml > 0 || e.abv > 0 ? `${e.ml} ml, ${e.abv}%, ${units1(e.units)} u` : `${units1(e.units)} u`) + (e.kcal != null ? `, ${e.kcal} kcal` : '')}
           </span>
           <button onClick={() => onDelete(e.id)} disabled={busy} aria-label={`Delete ${e.name}`} style={deleteBtnStyle}>×</button>
         </div>

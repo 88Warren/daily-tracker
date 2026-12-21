@@ -63,6 +63,16 @@ To restore: stop the app, copy the backup file over `tracker.db`, delete `tracke
 
 ---
 
+## Year in review
+
+`/review` (linked from the Year view) shows a year at a glance and can play it as a story, like Spotify Wrapped. Pick the year with the arrows; the current year shows "so far".
+
+- **From your own logs:** distance run and walked, days active, fastest 5K, weights sessions and total lifted, press-ups and water, alcohol units against your goal and drink-free days, average calories and protein, books finished, parkruns and weight change. Numbers are compared with the year before when it has data.
+- **From other apps:** type in the numbers from Spotify, Strava and Duolingo's own year-in-review (or any highlights under "Other") with Add or Edit. They are stored per year and sit alongside your own, with the same comparison against last year's numbers when you have entered both.
+- **Import and export:** these numbers are in the export as `year_in_review.csv` (columns `year, service, field, value`) and import back from History > Add past data. A service already filled in for a year is left as it is.
+
+---
+
 ## Notifications
 
 The app can send push notifications to your phone to remind you to log things. Each reminder is sent once a day at its time, and only if that thing is not already logged:
@@ -97,16 +107,17 @@ Past data can be added one entry at a time, pasted from notes, or imported from 
 | Running and walking | `date, type, miles` or `km`, `time` (optional, e.g. `25:57`; feeds the 5K times chart) |
 | Books | `title, author, finish_date, format` (Book or Audiobook) |
 | Drink-free days | `date` |
-| Alcoholic drinks | `date, units` |
+| Alcoholic drinks | `date, units, kcal` (kcal is optional; one drink per row) |
 | Body metrics | `date, weight_kg, body_fat_pct` |
 | Parkruns | `date, type, event, time` (type is Trelai or Tourist) |
 | Weights sessions | `date` |
 | Workout sets | `date, exercise, kg, reps` (blank kg is bodyweight) |
+| Year in review | `year, service, field, value` (service is spotify, strava, duolingo or other; a field of lines such as top artists holds one per line in its cell; a service already filled in for that year is left as it is) |
 | Meals and recipes | `type, name, servings, ingredient, amount, unit, kcal, protein_g, method, link` (one row per ingredient; type is meal or recipe; unit is g, ml or each; kcal and protein_g are per 100 g or 100 ml, or per item for each; one already in the app is left as it is) |
 
-Dates can be `2026-06-29` or `29/06/2026`. A file saved by a spreadsheet set to US English (`12/31/2026`) is detected from its dates and read month first; a file mixing both styles is refused. Rows already in the app are skipped, so a file can be imported twice safely. For running and walking there is also a "Replace what the app has on the same days" option: for each date and type in the file, the app's entries are swapped for the file's (for example a precise Strava export over rounded entries). Other days are not changed. The export on the Settings page (a zip of CSVs) writes these 9 files in the same format, so an export from one copy of the app imports straight into another.
+Dates can be `2026-06-29` or `29/06/2026`. A file saved by a spreadsheet set to US English (`12/31/2026`) is detected from its dates and read month first; a file mixing both styles is refused. Rows already in the app are skipped, so a file can be imported twice safely. For running and walking there is also a "Replace what the app has on the same days" option: for each date and type in the file, the app's entries are swapped for the file's (for example a precise Strava export over rounded entries). Other days are not changed. The export on the Settings page (a zip of CSVs) writes these 10 files in the same format, so an export from one copy of the app imports straight into another.
 
-Adding an alcoholic drink has a quantity (2 pints adds 2 separate drinks) and remembers each drink's name, size and strength, so typing the start of a name suggests it, as in the food log.
+Adding an alcoholic drink has a quantity (2 pints adds 2 separate drinks) and remembers each drink's name, size, strength and calories, so typing the start of a name suggests it, as in the food log. Calories are estimated from the alcohol until you type your own figure, and a drink's calories are added to the day's calories on the Today page and the Food page. Drinks logged before this had no calories recorded and count as 0.
 
 Food has three tabs: Today, Meals and Recipes. Water is logged on the Today tab, with the food, and is locked when you save the day. A meal or recipe is a list of ingredients (grams, millilitres, or items such as 1 egg) with the servings it makes, and optionally a method and a link. Logging it adds one line to the day with the calories and protein copied at that moment, so editing it later never changes a day already logged. The export includes them as `meals_and_recipes.csv`, and the same file imports back (see the table above).
 

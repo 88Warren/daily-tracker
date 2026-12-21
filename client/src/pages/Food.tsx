@@ -3,6 +3,7 @@ import { format } from 'date-fns'
 import { Card } from '../components/Card'
 import { Modal } from '../components/Modal'
 import { getFood, getFoodLibrary, addFood, updateFood, deleteFood, setFoodDayConfirmed } from '../api/food'
+import { getDrinks } from '../api/drinks'
 import { btnGold, btnGoldOutline, cardTitle } from '../styles/buttons'
 import { RING_SIZE } from '../components/ProgressRing'
 import { MealsPanel } from '../components/MealsPanel'
@@ -51,7 +52,9 @@ export function Food() {
   const [entries, setEntries] = useState<FoodEntry[]>([])
   const [library, setLibrary] = useState<FoodLibraryItem[]>([])
   const [confirmed, setConfirmed] = useState(false)
-  const [loading, setLoading] = useState(true)
+  // Drinks logged today count towards the day's calories
+  const [drinks, setDrinks] = useState({ count: 0, kcal: 0 })
+const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
   const [editEntry, setEditEntry] = useState<FoodEntry | null>(null)
@@ -59,11 +62,12 @@ export function Food() {
 
   function load() {
     setError(false)
-    Promise.all([getFood(today), getFoodLibrary()])
-      .then(([day, lib]) => {
+    Promise.all([getFood(today), getFoodLibrary(), getDrinks(today).catch(() => null)])
+      .then(([day, lib, drinkDay]) => {
         setEntries(day.entries)
         setConfirmed(day.confirmed)
         setLibrary(lib.entries)
+        setDrinks({ count: drinkDay?.entries.length ?? 0, kcal: drinkDay?.kcal_total ?? 0 })
       })
       .catch(() => setError(true))
       .finally(() => setLoading(false))
@@ -154,6 +158,15 @@ export function Food() {
         <p style={mutedStyle}>Server not reachable — start the server and refresh.</p>
       ) : (
         <>
+        {/* The day's totals: food plus drinks */}
+        {(entries.length > 0 || drinks.kcal > 0) && (
+          <p style={{ ...mutedStyle, margin: 0 }}>
+            Today: <b style={{ color: 'var(--color-text-primary)' }}>{Math.round(entries.reduce((s, e) => s + e.kcal, 0) + drinks.kcal)} kcal</b>
+            {drinks.kcal > 0 && ` (${drinks.kcal} from drinks)`}
+            {' · '}
+            <b style={{ color: 'var(--color-text-primary)' }}>{Math.round(entries.reduce((s, e) => s + e.protein_g, 0) * 10) / 10} g protein</b>
+          </p>
+        )}
         <div style={gridStyle}>
           {!habits.error && (
             <CounterCard
@@ -164,6 +177,18 @@ export function Food() {
               locked={confirmed}
               onChange={(step) => habits.changeCounter(WATER.key, step)}
             />
+          )}
+          {drinks.count > 0 && (
+            <Card style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+              <div style={{ padding: '10px 0 12px' }}>
+                <span style={cardTitle}>Alcohol</span>
+              </div>
+              <div style={{ minHeight: RING_SIZE + 6, display: 'flex', flexDirection: 'column', gap: 2, fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>
+                <span>{drinks.count} {drinks.count === 1 ? 'drink' : 'drinks'}</span>
+                <span>{drinks.kcal} kcal</span>
+                <span style={{ marginTop: 'auto', fontSize: 'var(--text-xs)' }}>Counted in today's calories. Change drinks on the Today page.</span>
+              </div>
+            </Card>
           )}
           {entries.map((entry) => (
             <FoodCard

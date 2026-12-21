@@ -729,6 +729,7 @@ const IMPORT_SOURCES: Array<{ key: ImportSource; label: string; columns: string;
   { key: 'weights_sessions', label: 'Weights sessions', columns: 'date', hint: 'One weights session per row.' },
   { key: 'workout_sets', label: 'Workout sets', columns: 'date, exercise, kg, reps', hint: 'One row per set. Leave kg blank for bodyweight. Saved workout days are not changed.' },
   { key: 'meals_and_recipes', label: 'Meals & recipes', columns: 'type, name, servings, ingredient, amount, unit, kcal, protein_g, method, link', hint: 'One row per ingredient, with the name, servings, method and link repeated. type is meal or recipe. unit is g, ml or each; kcal and protein_g are per 100 g or 100 ml, or per item for each. Ones already in the app are left as they are.' },
+  { key: 'year_in_review', label: 'Year in review', columns: 'year, service, field, value', hint: 'Numbers typed in from other apps. service is spotify, strava, duolingo or other; field is the name of the number (for example minutes_listened). A service already filled in for that year is left as it is.' },
 ]
 
 const COUNT_LABELS: Record<string, string> = {
@@ -749,6 +750,8 @@ const COUNT_LABELS: Record<string, string> = {
   sets: 'sets',
   workout_days: 'workout days',
   recipes: 'recipes',
+  services: 'services filled in',
+  values: 'values',
   ingredients: 'ingredients',
   exercises: 'different exercises',
   already_in_app: 'already in the app (skipped)',
@@ -812,7 +815,7 @@ function ImportFile() {
         Columns: <b>{current.columns}</b>
       </p>
       <p style={{ margin: '0 0 8px', fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>
-        {current.hint}{source !== 'meals_and_recipes' && ' Dates can be 2026-06-29 or 29/06/2026; a file saved by a US-format spreadsheet (12/31/2026) is spotted and read correctly.'} Rows already in the app are skipped, so importing a file twice is safe.
+        {current.hint}{source !== 'meals_and_recipes' && source !== 'year_in_review' && ' Dates can be 2026-06-29 or 29/06/2026; a file saved by a US-format spreadsheet (12/31/2026) is spotted and read correctly.'} Rows already in the app are skipped, so importing a file twice is safe.
       </p>
 
       <label style={{ ...labelStyle, display: 'block' }}>

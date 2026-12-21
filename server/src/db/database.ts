@@ -335,7 +335,21 @@ export function initDb(): void {
       name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
       ml          REAL NOT NULL,
       abv         REAL NOT NULL,
+      kcal        REAL,
       last_used   TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `)
+  // Calories in one drink. Empty means none were recorded, which counts as 0 in the day's calories.
+  try { db.exec(`ALTER TABLE drink_entries ADD COLUMN kcal REAL`) } catch { /* already exists */ }
+  try { db.exec(`ALTER TABLE saved_drinks ADD COLUMN kcal REAL`) } catch { /* already exists */ }
+  db.exec(`
+    -- Year-in-review numbers from other services (Spotify, Strava, Duolingo...), typed in once a year
+    CREATE TABLE IF NOT EXISTS year_reviews (
+      year        INTEGER NOT NULL,
+      service     TEXT NOT NULL,
+      data        TEXT NOT NULL DEFAULT '{}',
+      updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (year, service)
     );
   `)
   db.exec(`

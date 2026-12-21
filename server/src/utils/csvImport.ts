@@ -1,6 +1,9 @@
 // Standard CSV formats, one per habit. The export writes these same files, so anything exported can be imported.
 // Parsers here are pure: they turn CSV text into records plus warnings, with no DB access.
 
+import { SERVICES, cleanValues } from './yearReviewServices'
+import type { ServiceValues } from './yearReviewServices'
+
 export const KM_PER_MILE = 1.609344
 
 export const IMPORT_KINDS = [
@@ -13,6 +16,7 @@ export const IMPORT_KINDS = [
   'weights_sessions',
   'workout_sets',
   'meals_and_recipes',
+  'year_in_review',
 ] as const
 export type ImportKind = (typeof IMPORT_KINDS)[number]
 
@@ -21,12 +25,13 @@ export const KIND_COLUMNS: Record<ImportKind, string[]> = {
   running_walking: ['date', 'type', 'miles?', 'km?', 'time?'],
   books: ['title', 'author?', 'finish_date?', 'format?'],
   drink_free_days: ['date'],
-  drinks: ['date', 'units'],
+  drinks: ['date', 'units', 'kcal?'],
   body_metrics: ['date', 'weight_kg?', 'body_fat_pct?'],
   parkruns: ['date', 'type', 'event', 'time?'],
   weights_sessions: ['date'],
   workout_sets: ['date', 'exercise', 'kg?', 'reps'],
   meals_and_recipes: ['type?', 'name', 'servings?', 'ingredient?', 'amount?', 'unit?', 'kcal?', 'protein_g?', 'method?', 'link?'],
+  year_in_review: ['year', 'service', 'field', 'value'],
 }
 
 // Kinds whose value columns are all optional still need at least one of them
@@ -64,6 +69,10 @@ const ALIASES: Record<string, string[]> = {
   protein_g: ['proteing', 'protein'],
   method: ['method', 'directions', 'instructions'],
   link: ['link', 'url', 'source'],
+  year: ['year'],
+  service: ['service', 'app'],
+  field: ['field', 'stat'],
+  value: ['value'],
 }
 
 const normHeader = (h: string) => h.toLowerCase().replace(/[\s_()\-.]/g, '')
@@ -270,7 +279,7 @@ export function formatDuration(minutes: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`
 }
 export interface BookRow { title: string; author: string | null; finished_at: string | null; format: 'Book' | 'Audiobook' }
-export interface DrinkRow { date: string; units: number }
+export interface DrinkRow { date: string; units: number; kcal: number | null }
 export interface MetricRow { date: string; weight_kg: number | null; body_fat_pct: number | null }
 export interface ParkrunRow { date: string; kind: 'trelai' | 'tourist'; event: string; time: string | null }
 export interface SetRow { date: string; exercise: string; kg: number | null; reps: number }
@@ -346,7 +355,9 @@ export function parseDrinks(text: string): Parsed<DrinkRow> {
     if (!date) continue
     const units = parseNumber(get('units'))
     if (units === null || !Number.isFinite(units) || units <= 0) { problems.add('units is not a number above 0', line); continue }
-    records.push({ date, units })
+    const kcal = parseNumber(get('kcal'))
+    if (Number.isNaN(kcal) || (kcal !== null && (kcal < 0 || kcal > 5000))) { problems.add('kcal is not a number from 0 to 5000', line); continue }
+    records.push({ date, units, kcal })
   }
   return { records, warnings: problems.list(table.notes) }
 }
@@ -493,4 +504,36 @@ export function parseMeals(text: string): Parsed<MealRecord> {
     }
   }
   return { records: [...byKey.values()], warnings: problems.list(table.notes) }
+}
+
+// ── Year in review from other services ────────────────────────────────────────
+// One row per value: year, service, field, value. A field of lines (top artists) holds one per line in its cell.
+
+export interface ReviewRecord { year: number; service: string; values: ServiceValues }
+
+export function parseYearReview(text: string): Parsed<ReviewRecord> {
+  const problems = new Problems()
+  const table = readTable('year_in_review', text)
+  const groups = new Map<string, { year: number; service: string; input: Record<string, string>; line: number }>()
+  for (const { line, get } of table.rows) {
+    const year = Number(get('year'))
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) { problems.add('year is not a year such as 2025', line); continue }
+    const service = SERVICES.find((s) => s.key === get('service').toLowerCase() || s.label.toLowerCase() === get('service').toLowerCase())
+    if (!service) { problems.add(`service is not one of ${SERVICES.map((s) => s.key).join(', ')}`, line); continue }
+    const field = service.fields.find((f) => f.key === get('field').toLowerCase() || f.label.toLowerCase() === get('field').toLowerCase())
+    if (!field) { problems.add(`field is not one of this service's fields`, line); continue }
+    const key = `${year}|${service.key}`
+    const g = groups.get(key) ?? { year, service: service.key, input: {}, line }
+    g.input[field.key] = get('value')
+    groups.set(key, g)
+  }
+  const records: ReviewRecord[] = []
+  const warnings = problems.list(table.notes)
+  for (const g of groups.values()) {
+    const def = SERVICES.find((s) => s.key === g.service)!
+    const values = cleanValues(def, g.input)
+    if (typeof values === 'string') { warnings.push(`${def.label} ${g.year} skipped: ${values} (row ${g.line})`); continue }
+    if (Object.keys(values).length) records.push({ year: g.year, service: g.service, values })
+  }
+  return { records, warnings }
 }

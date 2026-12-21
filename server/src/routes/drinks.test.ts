@@ -155,3 +155,38 @@ describe('saved drinks', () => {
     expect((await request(app).get('/api/drinks?date=2031-04-04')).body.entries).toHaveLength(1)
   })
 })
+
+describe('calories in drinks', () => {
+  const pint = { date: '2031-05-01', name: 'Test Pint', ml: 568, abv: 4, units: 2.27 }
+
+  it('stores calories on each drink and totals them for the day', async () => {
+    const res = await request(app).post('/api/drinks').send({ ...pint, kcal: 180, quantity: 2 })
+    expect(res.status).toBe(201)
+    expect(res.body.kcal).toBe(180)
+    const day = await request(app).get('/api/drinks?date=2031-05-01')
+    expect(day.body.entries.map((e: { kcal: number }) => e.kcal)).toEqual([180, 180])
+    expect(day.body.kcal_total).toBe(360)
+  })
+
+  it('counts a drink with no calories recorded as 0, and rejects impossible values', async () => {
+    await request(app).post('/api/drinks').send(pint)
+    await request(app).post('/api/drinks').send({ ...pint, kcal: 100 })
+    const day = await request(app).get('/api/drinks?date=2031-05-01')
+    expect(day.body.entries[0].kcal).toBeNull()
+    expect(day.body.kcal_total).toBe(100)
+    for (const kcal of [-5, 99999, 'lots']) {
+      expect((await request(app).post('/api/drinks').send({ ...pint, kcal })).status).toBe(400)
+    }
+  })
+
+  it('remembers calories with a saved drink and keeps them when a later log has none', async () => {
+    await request(app).post('/api/drinks').send({ ...pint, kcal: 175 })
+    const saved = () => request(app).get('/api/drinks/saved').then((r) => r.body.drinks.find((d: { name: string }) => d.name === 'Test Pint'))
+    expect((await saved()).kcal).toBe(175)
+    await request(app).post('/api/drinks').send(pint)
+    expect((await saved()).kcal).toBe(175)
+    await request(app).post('/api/drinks').send({ ...pint, kcal: 190 })
+    expect((await saved()).kcal).toBe(190)
+  })
+})
+

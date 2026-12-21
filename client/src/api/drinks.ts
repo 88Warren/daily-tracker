@@ -13,6 +13,8 @@ export async function addDrink(payload: {
   abv: number
   /** Units in one drink. */
   units: number
+  /** Calories in one drink. */
+  kcal?: number
   /** How many of this drink to add (default 1). Each is a separate drink. */
   quantity?: number
 }): Promise<DrinkEntry> {

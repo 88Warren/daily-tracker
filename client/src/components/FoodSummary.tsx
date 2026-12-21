@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Card } from './Card'
 import { ProgressRing, RING_SIZE, RING_STROKE } from './ProgressRing'
 import type { CardItem } from './CardGrid'
 import { getFood } from '../api/food'
+import { getDrinks } from '../api/drinks'
 import { getSettings } from '../api/settings'
 import { cardTitle } from '../styles/buttons'
 
@@ -11,14 +12,16 @@ export function useFoodTotals(date: string) {
   const [protein, setProtein] = useState(0)
   const [kcalTarget, setKcalTarget] = useState(2200)
   const [proteinTarget, setProteinTarget] = useState(140)
+  const [drinkKcal, setDrinkKcal] = useState(0)
   const [loading, setLoading] = useState(true)
 
-  useEffect(() => {
-    setLoading(true)
-    Promise.all([getFood(date), getSettings()])
-      .then(([food, settings]) => {
+  // The day's calories are the food plus the drinks. Run again after drinks change.
+  const reload = useCallback(() => {
+    return Promise.all([getFood(date), getSettings(), getDrinks(date)])
+      .then(([food, settings, drinks]) => {
         setKcal(food.entries.reduce((s, e) => s + e.kcal, 0))
         setProtein(food.entries.reduce((s, e) => s + e.protein_g, 0))
+        setDrinkKcal(drinks.kcal_total)
         setKcalTarget(settings.settings.kcal_target)
         setProteinTarget(settings.settings.protein_target)
       })
@@ -26,7 +29,12 @@ export function useFoodTotals(date: string) {
       .finally(() => setLoading(false))
   }, [date])
 
-  return { kcal, protein, kcalTarget, proteinTarget, loading }
+  useEffect(() => {
+    setLoading(true)
+    reload()
+  }, [reload])
+
+  return { kcal: kcal + drinkKcal, drinkKcal, protein, kcalTarget, proteinTarget, loading, reload }
 }
 
 export type FoodTotalsState = ReturnType<typeof useFoodTotals>
@@ -35,7 +43,7 @@ export function foodItems(f: FoodTotalsState): CardItem[] {
   return [
     {
       id: 'day:calories',
-      node: <MacroCard label="Calories" value={Math.round(f.kcal)} target={f.kcalTarget} loading={f.loading} />,
+      node: <MacroCard label="Calories" value={Math.round(f.kcal)} target={f.kcalTarget} loading={f.loading} note={f.drinkKcal > 0 ? `incl. ${f.drinkKcal} from drinks` : undefined} />,
     },
     {
       id: 'day:protein',
@@ -44,12 +52,14 @@ export function foodItems(f: FoodTotalsState): CardItem[] {
   ]
 }
 
-function MacroCard({ label, value, target, unit, loading }: {
+function MacroCard({ label, value, target, unit, loading, note }: {
   label: string
   value: number
   target: number
   unit?: string
   loading: boolean
+  /** A short line under the ring. */
+  note?: string
 }) {
   if (loading) {
     return (
@@ -68,6 +78,9 @@ function MacroCard({ label, value, target, unit, loading }: {
       <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', paddingBottom: 6 }}>
         <ProgressRing value={value} max={target} size={RING_SIZE} strokeWidth={RING_STROKE} />
       </div>
+      {note && (
+        <div style={{ textAlign: 'center', fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', paddingBottom: 2 }}>{note}</div>
+      )}
     </Card>
   )
 }

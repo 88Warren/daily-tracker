@@ -3,7 +3,7 @@ import app from '../index'
 import { getDb } from '../db/database'
 import { buildExportFiles } from './export'
 import {
-  parseDate, parseDuration, formatDuration, parseRunningWalking, parseBooks, parseBodyMetrics, parseParkruns, parseWorkoutSets, parseMeals, ColumnError,
+  parseDate, parseDuration, formatDuration, parseRunningWalking, parseBooks, parseBodyMetrics, parseParkruns, parseWorkoutSets, parseMeals, parseYearReview, ColumnError,
 } from '../utils/csvImport'
 
 // All test rows use 2031 dates (and "ZZ Test" book titles) so cleanup cannot touch anything else
@@ -19,6 +19,7 @@ function cleanup() {
   db.prepare("DELETE FROM books WHERE title LIKE 'ZZ Test%'").run()
   db.prepare("DELETE FROM meals WHERE name LIKE 'ZZ Test%'").run()
   db.prepare("DELETE FROM ingredient_library WHERE name LIKE 'ZZ Test%'").run()
+  db.prepare('DELETE FROM year_reviews WHERE year BETWEEN 2036 AND 2038').run()
 }
 afterEach(cleanup)
 
@@ -230,25 +231,31 @@ describe('export and import round trip', () => {
     const db = getDb()
     // The app stores km to 3 decimal places; those survive the miles round trip exactly
     db.prepare("INSERT INTO activity_entries (date, type, km, minutes) VALUES ('2031-06-01', 'Run', 8.047, 27.7167), ('2031-06-02', 'Walk', 3.219, 0)").run()
-    db.prepare("INSERT INTO drink_entries (date, name, ml, abv, units) VALUES ('2031-06-03', 'Wine', 0, 0, 2.5)").run()
+    db.prepare("INSERT INTO drink_entries (date, name, ml, abv, units, kcal) VALUES ('2031-06-03', 'Wine', 0, 0, 2.5, 130), ('2031-06-03', 'Gin', 0, 0, 1, NULL)").run()
     db.prepare("INSERT INTO habit_logs (date, habit_key, value) VALUES ('2031-06-04', 'drink_free', 1), ('2031-06-05', 'weights_session', 1)").run()
     db.prepare("INSERT INTO body_metrics (date, weight_kg, body_fat_pct) VALUES ('2031-06-06', 62.1, 13.9), ('2031-06-07', 63, NULL)").run()
     db.prepare("INSERT INTO goal_entries (date, year, goal_key, value, note) VALUES ('2031-06-07', 2031, 'tourist_parkrun', 1, 'import:parkrun | Barry Island | 24:53'), ('2031-06-14', 2031, 'trelai_parkrun', 1, 'parkrun | Trelai Park')").run()
     db.prepare("INSERT INTO workout_sets (date, exercise, kg, reps) VALUES ('2031-06-05', 'Squat', 60, 8), ('2031-06-05', 'Squat', 60, 8), ('2031-06-05', 'BW Dips', NULL, 12)").run()
     db.prepare("INSERT INTO books (title, author, format, status, finished_at) VALUES ('ZZ Test Audio, Vol 1', 'Someone', 'Audiobook', 'Finished', '2031-06-20')").run()
 
+    db.prepare("INSERT INTO year_reviews (year, service, data) VALUES (2037, 'spotify', ?), (2037, 'duolingo', ?)").run(
+      JSON.stringify({ minutes_listened: 40246, top_artists: ['Macklemore', 'Eminem'], top_genre: 'Alternative, Hip Hop' }),
+      JSON.stringify({ longest_streak: 462, rank_percent: 1 }),
+    )
     const m1 = db.prepare("INSERT INTO meals (kind, name, servings, method, source_url) VALUES ('recipe', 'ZZ Test Pancakes, fluffy', 2, 'Mix, rest 10 min.\nFry in a hot pan.', 'https://example.com/pancakes')").run()
     db.prepare("INSERT INTO meal_ingredients (meal_id, position, name, amount, unit, kcal, protein) VALUES (?, 0, 'ZZ Test Flour', 100, 'g', 364, 10), (?, 1, 'ZZ Test Milk', 250, 'ml', 46, 3.4), (?, 2, 'ZZ Test Egg', 2, 'each', 72, 6.3)")
       .run(m1.lastInsertRowid, m1.lastInsertRowid, m1.lastInsertRowid)
     db.prepare("INSERT INTO meals (kind, name, servings) VALUES ('meal', 'ZZ Test Empty meal', 1.5)").run()
     const snapshot = () => ({
       activities: db.prepare("SELECT date, type, km, minutes FROM activity_entries WHERE date LIKE '2031-%' ORDER BY date, type").all(),
-      drinks: db.prepare("SELECT date, units FROM drink_entries WHERE date LIKE '2031-%' ORDER BY date").all(),
+      drinks: db.prepare("SELECT date, units, kcal FROM drink_entries WHERE date LIKE '2031-%' ORDER BY date, units DESC").all(),
       habits: db.prepare("SELECT date, habit_key, value FROM habit_logs WHERE date LIKE '2031-%' ORDER BY date, habit_key").all(),
       metrics: db.prepare("SELECT date, weight_kg, body_fat_pct FROM body_metrics WHERE date LIKE '2031-%' ORDER BY date").all(),
       parkruns: db.prepare("SELECT date, goal_key, replace(note, 'import:', '') AS note FROM goal_entries WHERE date LIKE '2031-%' ORDER BY date").all(),
       sets: db.prepare("SELECT date, exercise, kg, reps FROM workout_sets WHERE date LIKE '2031-%' ORDER BY date, exercise").all(),
       books: db.prepare("SELECT title, author, format, status, finished_at FROM books WHERE title LIKE 'ZZ Test%'").all(),
+      reviews: (db.prepare("SELECT year, service, data FROM year_reviews WHERE year BETWEEN 2036 AND 2038 ORDER BY year, service").all() as Array<{ year: number; service: string; data: string }>)
+        .map((r) => ({ ...r, data: JSON.parse(r.data) })),
       meals: db.prepare("SELECT m.kind, m.name, m.servings, m.method, m.source_url, i.name AS ingredient, i.amount, i.unit, i.kcal, i.protein FROM meals m LEFT JOIN meal_ingredients i ON i.meal_id = m.id WHERE m.name LIKE 'ZZ Test%' ORDER BY m.name, i.position").all(),
     })
     const before = snapshot()
@@ -265,6 +272,7 @@ describe('export and import round trip', () => {
       ['workout_sets', 'workout_sets.csv'],
       ['books', 'books.csv'],
       ['meals_and_recipes', 'meals_and_recipes.csv'],
+      ['year_in_review', 'year_in_review.csv'],
     ]
     for (const [kind, name] of pairs) {
       const res = await post(kind, String(files[name]))
@@ -343,5 +351,67 @@ describe('meals and recipes import', () => {
     await post('meals_and_recipes', [header, 'meal,ZZ Test Omelette,1,ZZ Test Egg,3,each,72,6.3,,'].join('\n'))
     const res = await request(app).get('/api/meals/ingredients')
     expect(res.body.ingredients.find((i: { name: string }) => i.name === 'ZZ Test Egg')).toMatchObject({ unit: 'each', kcal: 72 })
+  })
+})
+
+describe('year in review import', () => {
+  const header = 'year,service,field,value'
+
+  it('reads values per service and year, converting numbers and lines', () => {
+    const { records, warnings } = parseYearReview([
+      header,
+      '2037,Spotify,minutes_listened,"40,246"',
+      '2037,spotify,top_artists,"Macklemore\nEminem"',
+      '2037,duolingo,Longest streak,462',
+      '2036,strava,distance_mi,895',
+    ].join('\n'))
+    expect(warnings).toEqual([])
+    expect(records).toHaveLength(3)
+    expect(records.find((r) => r.service === 'spotify')?.values).toEqual({ minutes_listened: 40246, top_artists: ['Macklemore', 'Eminem'] })
+    expect(records.find((r) => r.service === 'duolingo')?.values).toEqual({ longest_streak: 462 })
+  })
+
+  it('skips bad rows and says why', () => {
+    const { records, warnings } = parseYearReview([
+      header,
+      'soon,spotify,minutes_listened,5',
+      '2037,tiktok,minutes,5',
+      '2037,spotify,favourite_colour,blue',
+      '2037,spotify,minutes_listened,lots',
+      '2037,strava,days_active,289',
+    ].join('\n'))
+    expect(records.map((r) => r.service)).toEqual(['strava'])
+    expect(warnings).toHaveLength(4)
+  })
+
+  it('imports once and never overwrites numbers already typed in', async () => {
+    const csv = [header, '2037,strava,days_active,289', '2037,strava,top_sport,Walking'].join('\n')
+    const first = await post('year_in_review', csv)
+    expect(first.body).toMatchObject({ saved: true, counts: { services: 1, values: 2, already_in_app: 0 } })
+    const typed = await request(app).get('/api/review/external?year=2037')
+    expect(typed.body.services.strava.values).toEqual({ days_active: 289, top_sport: 'Walking' })
+
+    await request(app).put('/api/review/external/strava?year=2037').send({ values: { days_active: 300 } })
+    const again = await post('year_in_review', csv)
+    expect(again.body).toMatchObject({ saved: false, counts: { services: 0, already_in_app: 1 } })
+    expect((await request(app).get('/api/review/external?year=2037')).body.services.strava.values).toEqual({ days_active: 300 })
+  })
+})
+
+describe('drinks import with calories', () => {
+  it('reads an optional kcal column, and still reads a file without one', async () => {
+    const withKcal = await post('drinks', 'date,units,kcal\n2031-07-01,2.3,180\n2031-07-02,1,')
+    expect(withKcal.body).toMatchObject({ saved: true, counts: { drinks: 2 } })
+    const rows = getDb().prepare("SELECT date, kcal FROM drink_entries WHERE date IN ('2031-07-01', '2031-07-02') ORDER BY date").all()
+    expect(rows).toEqual([{ date: '2031-07-01', kcal: 180 }, { date: '2031-07-02', kcal: null }])
+
+    const plain = await post('drinks', 'date,units\n2031-07-03,2')
+    expect(plain.body).toMatchObject({ saved: true, counts: { drinks: 1 } })
+  })
+
+  it('skips a row with an impossible kcal', async () => {
+    const res = await post('drinks', 'date,units,kcal\n2031-07-04,2,99999\n2031-07-05,2,100')
+    expect(res.body.counts.drinks).toBe(1)
+    expect(res.body.warnings.join(' ')).toMatch(/kcal/)
   })
 })

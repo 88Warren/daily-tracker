@@ -4,33 +4,37 @@ import { Modal } from './Modal'
 import { getDrinks, addDrink, deleteDrink, getSavedDrinks, deleteSavedDrink } from '../api/drinks'
 import { getDailyLogs, upsertLog } from '../api/logs'
 import { btnGold, btnGoldOutline, btnGoldOutlineActive, cardTitle } from '../styles/buttons'
+import { estimateDrinkKcal } from '../utils/drinkKcal'
 import type { DrinkEntry, DrinksResponse, SavedDrink } from '../types'
 
 interface AlcoholLogProps {
   date: string
+  /** Called after drinks are added or removed, so calories elsewhere on the page can refresh. */
+  onChange?: () => void
 }
-
 interface DrinkPreset {
   name: string
   ml: number
   abv: number
+  /** Typical calories in one, including what beer, cider and wine add beyond the alcohol. */
+  kcal: number
 }
 
 const PRESETS: DrinkPreset[] = [
-  { name: 'Pint of beer',   ml: 568, abv: 4   },
-  { name: 'Pint of lager',  ml: 568, abv: 5   },
-  { name: 'Pint of cider',  ml: 568, abv: 4.5 },
-  { name: 'Bottle of beer', ml: 330, abv: 5   },
-  { name: 'Glass of wine',  ml: 175, abv: 13  },
-  { name: 'Prosecco',       ml: 125, abv: 11  },
-  { name: 'Spirit',         ml: 25,  abv: 40  },
+  { name: 'Pint of beer',   ml: 568, abv: 4,   kcal: 180 },
+  { name: 'Pint of lager',  ml: 568, abv: 5,   kcal: 215 },
+  { name: 'Pint of cider',  ml: 568, abv: 4.5, kcal: 210 },
+  { name: 'Bottle of beer', ml: 330, abv: 5,   kcal: 140 },
+  { name: 'Glass of wine',  ml: 175, abv: 13,  kcal: 130 },
+  { name: 'Prosecco',       ml: 125, abv: 11,  kcal: 90  },
+  { name: 'Spirit',         ml: 25,  abv: 40,  kcal: 55  },
 ]
 
 export function calcUnits(ml: number, abv: number): number {
   return (ml * abv) / 1000
 }
 
-export function AlcoholLog({ date }: AlcoholLogProps) {
+export function AlcoholLog({ date, onChange }: AlcoholLogProps) {
   const [entries, setEntries] = useState<DrinkEntry[]>([])
   const [drinkFree, setDrinkFree] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -39,8 +43,8 @@ export function AlcoholLog({ date }: AlcoholLogProps) {
   const [saving, setSaving] = useState(false)
 
   const dayUnits = entries.reduce((sum, e) => sum + e.units, 0)
-
-  useEffect(() => {
+  const dayKcal = Math.round(entries.reduce((sum, e) => sum + (e.kcal ?? 0), 0))
+useEffect(() => {
     setLoading(true)
     setError(false)
     Promise.all([getDrinks(date), getDailyLogs(date)])
@@ -59,6 +63,7 @@ export function AlcoholLog({ date }: AlcoholLogProps) {
       await deleteDrink(id)
       const res = await getDrinks(date)
       setEntries(res.entries)
+      onChange?.()
     } catch {
       const res = await getDrinks(date).catch(() => null)
       if (res) setEntries(res.entries)
@@ -75,12 +80,12 @@ export function AlcoholLog({ date }: AlcoholLogProps) {
     }
   }
 
-  async function handleSave(name: string, ml: number, abv: number, quantity: number) {
+  async function handleSave(name: string, ml: number, abv: number, quantity: number, kcal?: number) {
     const units = calcUnits(ml, abv)
     const stamp = Date.now()
     const optimistic: DrinkEntry[] = Array.from({ length: quantity }, (_, i) => ({
-      id: -(stamp + i), date, name, ml, abv, units,
-      created_at: new Date().toISOString(),
+      id: -(stamp + i), date, name, ml, abv, units, kcal: kcal ?? null,
+created_at: new Date().toISOString(),
     }))
     if (drinkFree) {
       setDrinkFree(false)
@@ -90,9 +95,10 @@ export function AlcoholLog({ date }: AlcoholLogProps) {
     setModalOpen(false)
     setSaving(true)
     try {
-      await addDrink({ date, name, ml, abv, units, quantity })
+      await addDrink({ date, name, ml, abv, units, kcal, quantity })
       const res = await getDrinks(date)
       setEntries(res.entries)
+      onChange?.()
     } catch {
       setEntries((prev) => prev.filter((e) => !optimistic.some((o) => o.id === e.id)))
     } finally {
@@ -128,7 +134,7 @@ export function AlcoholLog({ date }: AlcoholLogProps) {
           <h2 style={panelTitleStyle}>Alcohol</h2>
           {dayUnits > 0 && (
             <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>
-              {dayUnits.toFixed(1)} units
+              {dayUnits.toFixed(1)} units{dayKcal > 0 ? ` · ${dayKcal} kcal` : ''}
             </span>
           )}
         </div>
@@ -139,8 +145,8 @@ export function AlcoholLog({ date }: AlcoholLogProps) {
             <span style={{ flex: 1, fontSize: 'var(--text-sm)' }}>{entry.name}</span>
             <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginRight: 8 }}>
               {entry.ml > 0 || entry.abv > 0
-                ? `${entry.ml} ml, ${entry.abv}%, ${entry.units.toFixed(1)} u`
-                : `${entry.units.toFixed(1)} u`}
+                ? `${entry.ml} ml, ${entry.abv}%, ${entry.units.toFixed(1)} u${entry.kcal != null ? `, ${entry.kcal} kcal` : ''}`
+                : `${entry.units.toFixed(1)} u${entry.kcal != null ? `, ${entry.kcal} kcal` : ''}`}
             </span>
             <button onClick={() => handleDelete(entry.id)} aria-label={`Delete ${entry.name}`} style={deleteBtnStyle}>×</button>
           </div>
@@ -169,7 +175,7 @@ export function AlcoholLog({ date }: AlcoholLogProps) {
 const MAX_QUANTITY = 20
 
 export function AddDrinkForm({ onSave, onCancel }: {
-  onSave: (name: string, ml: number, abv: number, quantity: number) => void
+  onSave: (name: string, ml: number, abv: number, quantity: number, kcal?: number) => void
   onCancel: () => void
 }) {
   const [selectedPreset, setSelectedPreset] = useState<number | null>(null)
@@ -177,6 +183,9 @@ export function AddDrinkForm({ onSave, onCancel }: {
   const [ml, setMl] = useState('')
   const [abv, setAbv] = useState('')
   const [quantity, setQuantity] = useState(1)
+  // Calories in one drink. Until you type or pick a value they are estimated from the size and strength.
+  const [kcalText, setKcalText] = useState('')
+  const [kcalAuto, setKcalAuto] = useState(true)
   const [saved, setSaved] = useState<SavedDrink[]>([])
   // True once a suggestion or chip has filled the fields, until the name is typed in again
   const [picked, setPicked] = useState(false)
@@ -187,21 +196,22 @@ export function AddDrinkForm({ onSave, onCancel }: {
 
   // Matches appear under the name as you type, like the food log: drinks you have logged before, then common ones
   const query = name.trim().toLowerCase()
-  const suggestions: Array<{ key: string; name: string; ml: number; abv: number; savedId?: number }> = []
+  const suggestions: Array<{ key: string; name: string; ml: number; abv: number; kcal?: number | null; savedId?: number }> = []
   if (query && !picked) {
     const seen = new Set<string>()
-    const add = (d: { key: string; name: string; ml: number; abv: number; savedId?: number }) => {
+    const add = (d: { key: string; name: string; ml: number; abv: number; kcal?: number | null; savedId?: number }) => {
       const id = `${d.name.toLowerCase()}|${d.ml}|${d.abv}`
       if (!seen.has(id) && d.name.toLowerCase().includes(query)) { seen.add(id); suggestions.push(d) }
     }
-    saved.forEach((d) => add({ key: `saved:${d.id}`, name: d.name, ml: d.ml, abv: d.abv, savedId: d.id }))
-    PRESETS.forEach((p) => add({ key: `preset:${p.name}`, name: p.name, ml: p.ml, abv: p.abv }))
+    saved.forEach((d) => add({ key: `saved:${d.id}`, name: d.name, ml: d.ml, abv: d.abv, kcal: d.kcal, savedId: d.id }))
+    PRESETS.forEach((p) => add({ key: `preset:${p.name}`, name: p.name, ml: p.ml, abv: p.abv, kcal: p.kcal }))
   }
 
-  function fill(d: { name: string; ml: number; abv: number }) {
+  function fill(d: { name: string; ml: number; abv: number; kcal?: number | null }) {
     setName(d.name)
     setMl(String(d.ml))
     setAbv(String(d.abv))
+    if (d.kcal != null) { setKcalText(String(d.kcal)); setKcalAuto(false) } else { setKcalText(''); setKcalAuto(true) }
     setPicked(true)
   }
 
@@ -225,10 +235,13 @@ export function AddDrinkForm({ onSave, onCancel }: {
     const mlNum = parseFloat(ml)
     const abvNum = parseFloat(abv)
     if (!name.trim() || isNaN(mlNum) || isNaN(abvNum)) return
-    onSave(name.trim(), mlNum, abvNum, quantity)
+    const kcalNum = parseFloat(kcalShown)
+    onSave(name.trim(), mlNum, abvNum, quantity, Number.isFinite(kcalNum) ? kcalNum : undefined)
   }
 
   const perDrink = calcUnits(parseFloat(ml) || 0, parseFloat(abv) || 0)
+  const estimate = estimateDrinkKcal(parseFloat(ml) || 0, parseFloat(abv) || 0)
+  const kcalShown = kcalAuto ? (estimate > 0 ? String(estimate) : '') : kcalText
   const canSave = name.trim() !== '' && ml !== '' && abv !== ''
   const focusOn = (e: React.FocusEvent<HTMLInputElement>) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }
   const focusOff = (e: React.FocusEvent<HTMLInputElement>) => { e.currentTarget.style.borderColor = 'var(--color-border)' }
@@ -274,7 +287,7 @@ export function AddDrinkForm({ onSave, onCancel }: {
             <div key={d.key} style={{ display: 'flex', alignItems: 'center', borderTop: i === 0 ? 'none' : '1px solid var(--color-border)', backgroundColor: 'var(--color-bg)' }}>
               <button type="button" role="option" aria-selected={false} onClick={() => fill(d)} style={suggestionStyle}>
                 <span style={{ fontWeight: 600 }}>{d.name}</span>
-                <span style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-xs)', whiteSpace: 'nowrap' }}>{d.ml} ml · {d.abv}%</span>
+                <span style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-xs)', whiteSpace: 'nowrap' }}>{d.ml} ml · {d.abv}%{d.kcal != null ? ` · ${d.kcal} kcal` : ''}</span>
               </button>
               {d.savedId !== undefined && (
                 <button type="button" onClick={() => forget(d.savedId as number)} aria-label={`Forget ${d.name}`} style={deleteBtnStyle}>×</button>
@@ -288,6 +301,25 @@ export function AddDrinkForm({ onSave, onCancel }: {
         <input type="number" placeholder="ABV (%)" value={abv} onChange={(e) => setAbv(e.target.value)} style={inputStyle} onFocus={focusOn} onBlur={focusOff} />
       </div>
 
+      <input
+        type="number"
+        placeholder="Calories in one (kcal)"
+        value={kcalShown}
+        onChange={(e) => {
+          const v = e.target.value
+          setKcalText(v)
+          setKcalAuto(v === '')
+        }}
+        style={inputStyle}
+        onFocus={focusOn}
+        onBlur={focusOff}
+        aria-label="Calories in one drink"
+      />
+      {kcalAuto && kcalShown !== '' && (
+        <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>
+          Estimated from the alcohol only. Beer, cider and wine have more from sugars, so change it if you know the figure. It is remembered with the drink.
+        </p>
+      )}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)' }}>How many</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -302,6 +334,7 @@ export function AddDrinkForm({ onSave, onCancel }: {
           {quantity > 1
             ? `${(perDrink * quantity).toFixed(1)} units (${perDrink.toFixed(1)} each)`
             : `${perDrink.toFixed(1)} units`}
+          {kcalShown !== '' && ` · ${Math.round((parseFloat(kcalShown) || 0) * quantity)} kcal`}
         </p>
       )}
       <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>
