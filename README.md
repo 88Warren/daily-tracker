@@ -63,6 +63,29 @@ To restore: stop the app, copy the backup file over `tracker.db`, delete `tracke
 
 ---
 
+## Notifications
+
+The app can send push notifications to your phone to remind you to log things. Each reminder is sent once a day at its time, and only if that thing is not already logged:
+
+| Reminder | Default time | Counts as done |
+|---|---|---|
+| Press-ups | 10:30 | press-ups reach your daily target |
+| Exercise | 12:30 | a run, walk or other activity, a weights session, or any logged workout sets |
+| Food | 17:30 | any food entry, or the day saved |
+| Water | 18:45 | any water logged |
+| Alcohol | 21:00 | a drink, a drink-free day, or units entered |
+
+Settings > Notifications turns each on or off and changes its time. If two are set to the same time they are sent a minute apart. A reminder that could not be delivered is tried again for up to two hours.
+
+To set it up:
+1. Generate keys: `npm run vapid-keys --workspace=server`.
+2. Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (`mailto:you@example.com`) in the server's environment (`server/.env` locally; the secrets for the deployment in production), then restart the server. Until both keys are set, reminders stay off.
+3. Open the app on your phone, go to Settings > Notifications and turn them on for that device. Push needs HTTPS (so the live site, not a plain `http://` address on your network) and the phone's permission.
+
+The times are in the time zone of the phone that last saved them. The service worker (`client/public/sw.js`) only shows notifications; it does no caching.
+
+---
+
 ## What's tracked
 
 The five bottom tabs provide daily food, water, press-ups, alcohol, and activity logging; a configurable four-day workout plan and set log; body-weight and body-fat trends; monthly/yearly summaries; and a book/audiobook list.

@@ -23,10 +23,10 @@ Last updated: 15 Dec 2026. All data is imported into production via the CSV impo
    - Decide where it goes (e.g. an S3-compatible bucket, Google Drive, Dropbox, or another machine), and how the app authenticates (keep credentials in env vars, never in the repo).
    - Decide how many copies to keep off-server, and whether to encrypt the file before it leaves the VPS since it holds personal health data.
    - Show the last successful upload in Settings > Backup, and test restoring from the off-server copy.
-5. **Notifications**
-   - Decide what the app should notify you about (e.g. reminders to log food or water, a workout day, no drink logged yet today, a weekly alcohol or goals summary), and keep each one switchable on and off.
-   - Decide how they are delivered. The app is installed on the phone as a web app, so push notifications through the service worker are the likely route; they need HTTPS and permission from the phone, and the server needs to send them on a schedule. Email is the alternative.
-   - Add a Notifications section in Settings to choose which ones and at what time, and an easy way to turn them all off.
+5. **Move the water log into the food log**
+   - Water is part of the day's food log, so the water card should move from the Today dashboard to the Food page, next to the calories and protein for the day.
+   - Decide how it looks there (a card in the day's entries or a row above them) and whether it stays on the Today dashboard as a small summary.
+   - Check the Week, Month and Year views and the water reminder still read the same data.
 ## Suggested (agreed, to look at tomorrow)
 
 - **Tests**: add server tests for goal handling once item 1 is decided (`npm test --workspace=server`). The CSV import has tests.

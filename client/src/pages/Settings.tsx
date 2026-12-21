@@ -4,6 +4,7 @@ import { Modal } from '../components/Modal'
 import { getYearlyGoals, getWeeklyGoals, updateYearlyTarget, updateWeeklyTarget, stopTrackingGoal, getUntrackedGoals, trackGoalAgain } from '../api/goals'
 import type { UntrackedGoal } from '../api/goals'
 import { getSettings, updateSettings } from '../api/settings'
+import { NotificationSettings } from '../components/NotificationSettings'
 import { getBackupInfo, runBackupNow } from '../api/backup'
 import type { BackupInfo } from '../api/backup'
 import { getCustomGoals, createCustomGoal, updateCustomGoal } from '../api/customGoals'
@@ -525,6 +526,8 @@ export function Settings() {
 
       </Card>
 
+      {/* ── Notifications ── */}
+      <NotificationSettings />
       {/* ── Your data ── */}
       <Card>
         <h2 style={titleStyle}>Your data</h2>

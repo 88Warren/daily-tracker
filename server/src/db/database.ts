@@ -307,6 +307,28 @@ export function initDb(): void {
   }
   if (!hasColumn('ingredient_library', 'unit')) db.exec(`ALTER TABLE ingredient_library ADD COLUMN unit TEXT NOT NULL DEFAULT 'g'`)
   db.exec(`
+    -- Phones and browsers that have turned on push notifications
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      endpoint    TEXT PRIMARY KEY,
+      p256dh      TEXT NOT NULL,
+      auth        TEXT NOT NULL,
+      created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    -- One reminder per kind: whether it is on and the time (HH:MM, in the saved time zone) it is sent
+    CREATE TABLE IF NOT EXISTS reminder_prefs (
+      kind        TEXT PRIMARY KEY,
+      enabled     INTEGER NOT NULL DEFAULT 1,
+      time        TEXT NOT NULL
+    );
+    -- A reminder is sent at most once a day per kind
+    CREATE TABLE IF NOT EXISTS reminder_log (
+      date        TEXT NOT NULL,
+      kind        TEXT NOT NULL,
+      sent_at     TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (date, kind)
+    );
+  `)
+  db.exec(`
     -- Training programmes: a named list of days, each with exercise slots (days stored as JSON)
     CREATE TABLE IF NOT EXISTS workout_programmes (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,

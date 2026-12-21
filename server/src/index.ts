@@ -25,6 +25,8 @@ import backupRouter from './routes/backup'
 import mealsRouter from './routes/meals'
 import barcodeRouter from './routes/barcode'
 import { startBackupSchedule } from './utils/backup'
+import notificationsRouter from './routes/notifications'
+import { startReminderSchedule } from './utils/push'
 
 dotenv.config()
 
@@ -46,6 +48,10 @@ if (IS_PROD) {
     res.type('application/manifest+json').sendFile(path.join(clientBuild, 'manifest.webmanifest'))
   })
   app.use('/icons', express.static(path.join(clientBuild, 'icons')))
+  // The service worker only shows notifications and holds no personal data
+  app.get('/sw.js', (_req, res) => {
+    res.type('application/javascript').set('Cache-Control', 'no-cache').sendFile(path.join(clientBuild, 'sw.js'))
+  })
 }
 
 // ── Basic auth (production only) ──────────────────────────────────────────────
@@ -88,6 +94,7 @@ app.use('/api/trends',      trendsRouter)
 app.use('/api/backup',      backupRouter)
 app.use('/api/meals',       mealsRouter)
 app.use('/api/barcode',     barcodeRouter)
+app.use('/api/notifications', notificationsRouter)
 
 // ── SPA fallback (production) ─────────────────────────────────────────────────
 if (IS_PROD) {
@@ -104,6 +111,7 @@ if (require.main === module) {
     console.log(`Server running on http://localhost:${PORT}`)
   })
   startBackupSchedule()
+  startReminderSchedule()
 }
 
 export default app
