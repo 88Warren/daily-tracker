@@ -87,6 +87,42 @@ jobs:
           load: true
           tags: ${{ env.IMAGE_NAME }}:scan
 
+      # ── 5b. Smoke test: start the built image and check it really runs ───────
+      # A missing package or a crash on start-up has taken the live app down before, so the image
+      # must boot and answer requests here, before anything is pushed or deployed.
+      - name: Smoke test the image
+        run: |
+          set -u
+          docker run -d --name tracker-smoke -p 3001:3001 \
+            -e VAPID_PUBLIC_KEY=smoke-test -e VAPID_PRIVATE_KEY=smoke-test \
+            ${{ env.IMAGE_NAME }}:scan >/dev/null
+
+          # Wait up to 60 seconds for the server to answer
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:3001/api/health >/dev/null 2>&1; then break; fi
+            if [ "$(docker inspect -f '{{.State.Running}}' tracker-smoke)" != "true" ]; then break; fi
+            sleep 2
+          done
+
+          fail=0
+          check() {
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:3001$1" || true)
+            if [ "$code" = "200" ]; then echo "ok   $1"; else echo "FAIL $1 returned $code"; fail=1; fi
+          }
+          check /api/health          # server is up
+          check /                    # the built web app is served
+          check /sw.js               # the notification service worker is served
+          check /api/notifications   # routes that use the push library load
+          check /api/food            # database and migrations ran
+
+          if [ "$fail" != "0" ]; then
+            echo "::error::The built image did not start properly. Container logs:"
+            docker logs tracker-smoke
+            exit 1
+          fi
+      - name: Stop smoke test container
+        if: always()
+        run: docker rm -f tracker-smoke >/dev/null 2>&1 || true
       # ── 6. Security scan with Trivy ───────────────────────────────────────────
       - name: Scan image for vulnerabilities
         uses: aquasecurity/trivy-action@master
