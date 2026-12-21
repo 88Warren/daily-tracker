@@ -6,6 +6,7 @@ import { getFood, getFoodLibrary, addFood, updateFood, deleteFood, setFoodDayCon
 import { btnGold, btnGoldOutline, cardTitle } from '../styles/buttons'
 import { RING_SIZE } from '../components/ProgressRing'
 import { MealsPanel } from '../components/MealsPanel'
+import { CounterCard, WATER, useDailyHabits } from '../components/DailyHabits'
 import { BarcodeScan } from '../components/BarcodeScan'
 import type { ScanResult } from '../components/BarcodeScan'
 import { saveProduct } from '../api/barcode'
@@ -45,6 +46,8 @@ const TABS: Array<{ key: FoodTab; label: string }> = [
 export function Food() {
   const [tab, setTab] = useState<FoodTab>('today')
   const today = format(new Date(), 'yyyy-MM-dd')
+  // Water is part of the day's food log: it sits with the food and is locked when the day is saved
+  const habits = useDailyHabits(today)
   const [entries, setEntries] = useState<FoodEntry[]>([])
   const [library, setLibrary] = useState<FoodLibraryItem[]>([])
   const [confirmed, setConfirmed] = useState(false)
@@ -149,10 +152,19 @@ export function Food() {
         <SkeletonCard />
       ) : error ? (
         <p style={mutedStyle}>Server not reachable — start the server and refresh.</p>
-      ) : entries.length === 0 ? (
-        <p style={mutedStyle}>Nothing logged today. Add something above.</p>
       ) : (
+        <>
         <div style={gridStyle}>
+          {!habits.error && (
+            <CounterCard
+              def={WATER}
+              target={habits.targets[WATER.key] ?? WATER.defaultTarget}
+              value={habits.valueOf(WATER.key)}
+              isPending={habits.pendingKeys.has(WATER.key) || habits.loading}
+              locked={confirmed}
+              onChange={(step) => habits.changeCounter(WATER.key, step)}
+            />
+          )}
           {entries.map((entry) => (
             <FoodCard
               key={entry.id}
@@ -163,6 +175,9 @@ export function Food() {
             />
           ))}
         </div>
+        {habits.error && <p style={mutedStyle}>Water could not be loaded. Check the server and refresh.</p>}
+        {entries.length === 0 && <p style={mutedStyle}>No food logged today. Add something above.</p>}
+        </>
       )}
 
       </>)}

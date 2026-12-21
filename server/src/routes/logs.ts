@@ -3,6 +3,13 @@ import { getDb } from '../db/database'
 
 const router = Router()
 
+// Water is part of the day's food log, so a saved food day locks it too
+const LOCKED_WITH_FOOD_DAY = ['water_ml']
+
+function foodDaySaved(date: string): boolean {
+  return getDb().prepare('SELECT 1 FROM food_days WHERE date = ?').get(date) !== undefined
+}
+
 // GET /api/logs?date=2025-08-20
 router.get('/', (req: Request, res: Response) => {
   const db = getDb()
@@ -43,6 +50,10 @@ router.post('/', (req: Request, res: Response) => {
     res.status(400).json({ error: 'date, habit_key, and value are required' })
     return
   }
+  if (LOCKED_WITH_FOOD_DAY.includes(habit_key) && foodDaySaved(date)) {
+    res.status(409).json({ error: 'This day is saved. Reopen it to make changes.' })
+    return
+  }
 
   const stmt = db.prepare(`
     INSERT INTO habit_logs (date, habit_key, value, note)
@@ -65,9 +76,15 @@ router.delete('/:id', (req: Request, res: Response) => {
   const db = getDb()
   const { id } = req.params
 
-  const existing = db.prepare('SELECT id FROM habit_logs WHERE id = ?').get(id)
+  const existing = db.prepare('SELECT id, date, habit_key FROM habit_logs WHERE id = ?').get(id) as
+    | { id: number; date: string; habit_key: string }
+    | undefined
   if (!existing) {
     res.status(404).json({ error: 'Log not found' })
+    return
+  }
+  if (LOCKED_WITH_FOOD_DAY.includes(existing.habit_key) && foodDaySaved(existing.date)) {
+    res.status(409).json({ error: 'This day is saved. Reopen it to make changes.' })
     return
   }
 

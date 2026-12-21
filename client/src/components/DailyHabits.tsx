@@ -9,7 +9,7 @@ import { getSettings } from '../api/settings'
 import { btnGold, btnGoldOutline, cardTitle } from '../styles/buttons'
 import type { HabitLog } from '../types'
 
-interface CounterDef {
+export interface CounterDef {
   id: string
   key: string
   label: string
@@ -18,9 +18,11 @@ interface CounterDef {
   defaultTarget: number
 }
 
+/** Water is logged on the Food page, as part of the day's food log. */
+export const WATER: CounterDef = { id: 'food:water', key: 'water_ml', label: 'Water', unit: 'ml', step: 500, defaultTarget: 2500 }
+
 const COUNTERS: CounterDef[] = [
-  { id: 'day:water',    key: 'water_ml', label: 'Water',     unit: 'ml',   step: 500, defaultTarget: 2500 },
-  { id: 'day:pressups', key: 'pressups', label: 'Press-ups', unit: 'reps', step: 10,  defaultTarget: 50   },
+  { id: 'day:pressups', key: 'pressups', label: 'Press-ups', unit: 'reps', step: 10, defaultTarget: 50 },
 ]
 
 const WEIGHTS_KEY = 'weights_session'
@@ -116,14 +118,16 @@ export function habitItems(h: DailyHabitsState): CardItem[] {
   return [...counters, weights]
 }
 
-function CounterCard({ def, target, value, isPending, onChange }: {
+export function CounterCard({ def, target, value, isPending, locked = false, onChange }: {
   def: CounterDef
   target: number
   value: number
   isPending: boolean
+  /** The day is saved, so the amount cannot change. */
+  locked?: boolean
   onChange: (step: number) => void
 }) {
-  const cantDecrease = isPending || value === 0
+  const cantDecrease = isPending || locked || value === 0
   return (
     <Card style={{ opacity: isPending ? 0.65 : 1, transition: 'opacity var(--transition-fast)' }}>
       <div style={{ padding: '10px 0 12px' }}>
@@ -146,8 +150,8 @@ function CounterCard({ def, target, value, isPending, onChange }: {
         </button>
         <button
           onClick={() => onChange(def.step)}
-          disabled={isPending}
-          style={{ ...btnGold, opacity: isPending ? 0.65 : 1, cursor: isPending ? 'not-allowed' : 'pointer' }}
+          disabled={isPending || locked}
+          style={{ ...btnGold, opacity: isPending || locked ? 0.4 : 1, cursor: isPending || locked ? 'not-allowed' : 'pointer' }}
           aria-label={`Add ${def.step} ${def.unit} of ${def.label.toLowerCase()}`}
         >
           +{def.step}

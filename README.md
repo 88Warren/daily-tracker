@@ -72,7 +72,7 @@ The app can send push notifications to your phone to remind you to log things. E
 | Press-ups | 10:30 | press-ups reach your daily target |
 | Exercise | 12:30 | a run, walk or other activity, a weights session, or any logged workout sets |
 | Food | 17:30 | any food entry, or the day saved |
-| Water | 18:45 | any water logged |
+| Water | 18:45 | any water logged (it opens the Food page, where water is logged) |
 | Alcohol | 21:00 | a drink, a drink-free day, or units entered |
 
 Settings > Notifications turns each on or off and changes its time. If two are set to the same time they are sent a minute apart. A reminder that could not be delivered is tried again for up to two hours.
@@ -106,7 +106,9 @@ Past data can be added one entry at a time, pasted from notes, or imported from 
 
 Dates can be `2026-06-29` or `29/06/2026`. A file saved by a spreadsheet set to US English (`12/31/2026`) is detected from its dates and read month first; a file mixing both styles is refused. Rows already in the app are skipped, so a file can be imported twice safely. For running and walking there is also a "Replace what the app has on the same days" option: for each date and type in the file, the app's entries are swapped for the file's (for example a precise Strava export over rounded entries). Other days are not changed. The export on the Settings page (a zip of CSVs) writes these 9 files in the same format, so an export from one copy of the app imports straight into another.
 
-Food has three tabs: Today, Meals and Recipes. A meal or recipe is a list of ingredients (grams, millilitres, or items such as 1 egg) with the servings it makes, and optionally a method and a link. Logging it adds one line to the day with the calories and protein copied at that moment, so editing it later never changes a day already logged. The export includes them as `meals_and_recipes.csv`, and the same file imports back (see the table above).
+Adding an alcoholic drink has a quantity (2 pints adds 2 separate drinks) and remembers each drink's name, size and strength, so typing the start of a name suggests it, as in the food log.
+
+Food has three tabs: Today, Meals and Recipes. Water is logged on the Today tab, with the food, and is locked when you save the day. A meal or recipe is a list of ingredients (grams, millilitres, or items such as 1 egg) with the servings it makes, and optionally a method and a link. Logging it adds one line to the day with the calories and protein copied at that moment, so editing it later never changes a day already logged. The export includes them as `meals_and_recipes.csv`, and the same file imports back (see the table above).
 
 Add food and the ingredient rows have a barcode scan. Products are looked up in the [Open Food Facts](https://world.openfoodfacts.org) database through the server. A barcode you enter by hand is remembered, and so are corrections to a found product; your saved version is used before Open Food Facts on the next scan. The camera reader uses the browser's built-in `BarcodeDetector` (Chrome on Android). Browsers without it, and any browser on a page that is not HTTPS (apart from localhost), can type the barcode number instead.
 

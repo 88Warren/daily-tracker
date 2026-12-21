@@ -62,14 +62,14 @@ export function WeekAlcohol({ onChange }: { onChange?: () => void }) {
     setActionError(false)
   }
 
-  function handleSave(name: string, ml: number, abv: number) {
+  function handleSave(name: string, ml: number, abv: number, quantity: number) {
     if (!selectedDay) return
     const date = selectedDay.date
     const wasDrinkFree = selectedDay.drink_free
     setAdding(false)
     mutate(async () => {
       if (wasDrinkFree) await upsertLog({ date, habit_key: 'drink_free', value: 0 })
-      await addDrink({ date, name, ml, abv, units: calcUnits(ml, abv) })
+      await addDrink({ date, name, ml, abv, units: calcUnits(ml, abv), quantity })
     })
   }
 

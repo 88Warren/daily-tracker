@@ -63,6 +63,27 @@ function weeklyTarget(): number {
   return Number.isFinite(n) && n > 0 ? n : 14
 }
 
+const MAX_QUANTITY = 20
+
+// GET /api/drinks/saved — drinks you have logged before (name, size, strength), most recent first
+router.get('/saved', (_req: Request, res: Response) => {
+  const drinks = getDb()
+    .prepare('SELECT id, name, ml, abv FROM saved_drinks ORDER BY last_used DESC, id DESC LIMIT 40')
+    .all()
+  res.json({ drinks })
+})
+
+// DELETE /api/drinks/saved/:id — forget a saved drink. Logged drinks are not touched.
+router.delete('/saved/:id', (req: Request, res: Response) => {
+  const id = Number(req.params.id)
+  const r = getDb().prepare('DELETE FROM saved_drinks WHERE id = ?').run(id)
+  if (r.changes === 0) {
+    res.status(404).json({ error: 'Saved drink not found' })
+    return
+  }
+  res.json({ deleted: true, id })
+})
+
 // GET /api/drinks?date=2025-01-01
 router.get('/', (req: Request, res: Response) => {
   const db = getDb()
@@ -111,26 +132,47 @@ router.get('/', (req: Request, res: Response) => {
 })
 
 // POST /api/drinks — log a drink
-// Body: { date?, name, ml, abv, units }
+// Body: { date?, name, ml, abv, units, quantity? }. units is for one drink; quantity (1 to 20, default 1)
+// adds that many separate drinks, so 2 pints counts as 2 drinks and either can be removed on its own.
+// A drink with a size and strength is remembered so it can be picked again next time.
 router.post('/', (req: Request, res: Response) => {
   const db = getDb()
-  const { date, name, ml, abv, units } = req.body as {
+  const { date, name, ml, abv, units, quantity } = req.body as {
     date?: string
     name: string
     ml: number
     abv: number
     units: number
+    quantity?: number
   }
   if (!name || units === undefined) {
     res.status(400).json({ error: 'name and units are required' })
     return
   }
+  const count = quantity === undefined ? 1 : Number(quantity)
+  if (!Number.isInteger(count) || count < 1 || count > MAX_QUANTITY) {
+    res.status(400).json({ error: `quantity must be a whole number from 1 to ${MAX_QUANTITY}` })
+    return
+  }
   const entryDate = date || new Date().toISOString().slice(0, 10)
-  const result = db
-    .prepare('INSERT INTO drink_entries (date, name, ml, abv, units) VALUES (?, ?, ?, ?, ?)')
-    .run(entryDate, name, ml ?? 0, abv ?? 0, units)
-  const row = db.prepare('SELECT * FROM drink_entries WHERE id = ?').get(result.lastInsertRowid)
-  res.status(201).json(row)
+  const insert = db.prepare('INSERT INTO drink_entries (date, name, ml, abv, units) VALUES (?, ?, ?, ?, ?)')
+  const firstId = db.transaction(() => {
+    let first = 0
+    for (let i = 0; i < count; i++) {
+      const r = insert.run(entryDate, name, ml ?? 0, abv ?? 0, units)
+      if (i === 0) first = Number(r.lastInsertRowid)
+    }
+    const cleanName = String(name).trim().replace(/\s+/g, ' ').slice(0, 60)
+    if (cleanName && Number(ml) > 0 && Number(abv) > 0) {
+      db.prepare(`
+        INSERT INTO saved_drinks (name, ml, abv, last_used) VALUES (?, ?, ?, datetime('now'))
+        ON CONFLICT(name) DO UPDATE SET ml = excluded.ml, abv = excluded.abv, last_used = excluded.last_used
+      `).run(cleanName, Number(ml), Number(abv))
+    }
+    return first
+  })()
+  const row = db.prepare('SELECT * FROM drink_entries WHERE id = ?').get(firstId)
+  res.status(201).json({ ...(row as object), quantity: count })
 })
 
 // DELETE /api/drinks/:id

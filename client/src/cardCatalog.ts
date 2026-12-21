@@ -12,7 +12,6 @@ export interface CatalogCard {
 
 export const BUILT_IN_CARDS: CatalogCard[] = [
   // Today
-  { id: 'day:water',    label: 'Water',            group: 'day' },
   { id: 'day:pressups', label: 'Press-ups',        group: 'day' },
   { id: 'day:calories', label: 'Calories',         group: 'day' },
   { id: 'day:protein',  label: 'Protein',          group: 'day' },

@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react'
 import { Card } from './Card'
 import { Modal } from './Modal'
-import { getDrinks, addDrink, deleteDrink } from '../api/drinks'
+import { getDrinks, addDrink, deleteDrink, getSavedDrinks, deleteSavedDrink } from '../api/drinks'
 import { getDailyLogs, upsertLog } from '../api/logs'
 import { btnGold, btnGoldOutline, btnGoldOutlineActive, cardTitle } from '../styles/buttons'
-import type { DrinkEntry, DrinksResponse } from '../types'
+import type { DrinkEntry, DrinksResponse, SavedDrink } from '../types'
 
 interface AlcoholLogProps {
   date: string
@@ -75,25 +75,26 @@ export function AlcoholLog({ date }: AlcoholLogProps) {
     }
   }
 
-  async function handleSave(name: string, ml: number, abv: number) {
+  async function handleSave(name: string, ml: number, abv: number, quantity: number) {
     const units = calcUnits(ml, abv)
-    const optimistic: DrinkEntry = {
-      id: -Date.now(), date, name, ml, abv, units,
+    const stamp = Date.now()
+    const optimistic: DrinkEntry[] = Array.from({ length: quantity }, (_, i) => ({
+      id: -(stamp + i), date, name, ml, abv, units,
       created_at: new Date().toISOString(),
-    }
+    }))
     if (drinkFree) {
       setDrinkFree(false)
       upsertLog({ date, habit_key: 'drink_free', value: 0 }).catch(() => {})
     }
-    setEntries((prev) => [...prev, optimistic])
+    setEntries((prev) => [...prev, ...optimistic])
     setModalOpen(false)
     setSaving(true)
     try {
-      await addDrink({ date, name, ml, abv, units })
+      await addDrink({ date, name, ml, abv, units, quantity })
       const res = await getDrinks(date)
       setEntries(res.entries)
     } catch {
-      setEntries((prev) => prev.filter((e) => e.id !== optimistic.id))
+      setEntries((prev) => prev.filter((e) => !optimistic.some((o) => o.id === e.id)))
     } finally {
       setSaving(false)
     }
@@ -165,40 +166,81 @@ export function AlcoholLog({ date }: AlcoholLogProps) {
 
 // ── Add drink form (inside Modal) ─────────────────────────────────────────────
 
+const MAX_QUANTITY = 20
+
 export function AddDrinkForm({ onSave, onCancel }: {
-  onSave: (name: string, ml: number, abv: number) => void
+  onSave: (name: string, ml: number, abv: number, quantity: number) => void
   onCancel: () => void
 }) {
   const [selectedPreset, setSelectedPreset] = useState<number | null>(null)
   const [name, setName] = useState('')
   const [ml, setMl] = useState('')
   const [abv, setAbv] = useState('')
+  const [quantity, setQuantity] = useState(1)
+  const [saved, setSaved] = useState<SavedDrink[]>([])
+  // True once a suggestion or chip has filled the fields, until the name is typed in again
+  const [picked, setPicked] = useState(false)
+
+  useEffect(() => {
+    getSavedDrinks().then(setSaved).catch(() => { /* typing and the common drinks still work */ })
+  }, [])
+
+  // Matches appear under the name as you type, like the food log: drinks you have logged before, then common ones
+  const query = name.trim().toLowerCase()
+  const suggestions: Array<{ key: string; name: string; ml: number; abv: number; savedId?: number }> = []
+  if (query && !picked) {
+    const seen = new Set<string>()
+    const add = (d: { key: string; name: string; ml: number; abv: number; savedId?: number }) => {
+      const id = `${d.name.toLowerCase()}|${d.ml}|${d.abv}`
+      if (!seen.has(id) && d.name.toLowerCase().includes(query)) { seen.add(id); suggestions.push(d) }
+    }
+    saved.forEach((d) => add({ key: `saved:${d.id}`, name: d.name, ml: d.ml, abv: d.abv, savedId: d.id }))
+    PRESETS.forEach((p) => add({ key: `preset:${p.name}`, name: p.name, ml: p.ml, abv: p.abv }))
+  }
+
+  function fill(d: { name: string; ml: number; abv: number }) {
+    setName(d.name)
+    setMl(String(d.ml))
+    setAbv(String(d.abv))
+    setPicked(true)
+  }
 
   function handlePreset(i: number) {
-    const p = PRESETS[i]
     setSelectedPreset(i)
-    setName(p.name)
-    setMl(String(p.ml))
-    setAbv(String(p.abv))
+    fill(PRESETS[i])
+  }
+
+  function handleName(value: string) {
+    setName(value)
+    setPicked(false)
+    setSelectedPreset(null)
+  }
+
+  function forget(id: number) {
+    setSaved((cur) => cur.filter((x) => x.id !== id))
+    deleteSavedDrink(id).catch(() => getSavedDrinks().then(setSaved).catch(() => {}))
   }
 
   function handleSubmit() {
     const mlNum = parseFloat(ml)
     const abvNum = parseFloat(abv)
     if (!name.trim() || isNaN(mlNum) || isNaN(abvNum)) return
-    onSave(name.trim(), mlNum, abvNum)
+    onSave(name.trim(), mlNum, abvNum, quantity)
   }
 
-  const units = calcUnits(parseFloat(ml) || 0, parseFloat(abv) || 0)
+  const perDrink = calcUnits(parseFloat(ml) || 0, parseFloat(abv) || 0)
   const canSave = name.trim() !== '' && ml !== '' && abv !== ''
+  const focusOn = (e: React.FocusEvent<HTMLInputElement>) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }
+  const focusOff = (e: React.FocusEvent<HTMLInputElement>) => { e.currentTarget.style.borderColor = 'var(--color-border)' }
 
   return (
     <>
-      {/* Preset chips */}
+      {/* Common drinks: a short fixed set */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
         {PRESETS.map((p, i) => (
           <button
             key={p.name}
+            type="button"
             onClick={() => handlePreset(i)}
             style={{
               border: `1px solid ${selectedPreset === i ? 'var(--color-accent)' : 'var(--color-border)'}`,
@@ -216,21 +258,60 @@ export function AddDrinkForm({ onSave, onCancel }: {
         ))}
       </div>
 
-      <input type="text" placeholder="Drink name" value={name} onChange={(e) => setName(e.target.value)} style={inputStyle} onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }} onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }} />
+      <input
+        type="text"
+        placeholder="Drink name"
+        value={name}
+        onChange={(e) => handleName(e.target.value)}
+        autoComplete="off"
+        style={inputStyle}
+        onFocus={focusOn}
+        onBlur={focusOff}
+      />
+      {suggestions.length > 0 && (
+        <div role="listbox" style={{ border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}>
+          {suggestions.slice(0, 6).map((d, i) => (
+            <div key={d.key} style={{ display: 'flex', alignItems: 'center', borderTop: i === 0 ? 'none' : '1px solid var(--color-border)', backgroundColor: 'var(--color-bg)' }}>
+              <button type="button" role="option" aria-selected={false} onClick={() => fill(d)} style={suggestionStyle}>
+                <span style={{ fontWeight: 600 }}>{d.name}</span>
+                <span style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-xs)', whiteSpace: 'nowrap' }}>{d.ml} ml · {d.abv}%</span>
+              </button>
+              {d.savedId !== undefined && (
+                <button type="button" onClick={() => forget(d.savedId as number)} aria-label={`Forget ${d.name}`} style={deleteBtnStyle}>×</button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-        <input type="number" placeholder="Volume (ml)" value={ml} onChange={(e) => setMl(e.target.value)} style={inputStyle} onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }} onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }} />
-        <input type="number" placeholder="ABV (%)" value={abv} onChange={(e) => setAbv(e.target.value)} style={inputStyle} onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }} onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }} />
+        <input type="number" placeholder="Volume (ml)" value={ml} onChange={(e) => setMl(e.target.value)} style={inputStyle} onFocus={focusOn} onBlur={focusOff} />
+        <input type="number" placeholder="ABV (%)" value={abv} onChange={(e) => setAbv(e.target.value)} style={inputStyle} onFocus={focusOn} onBlur={focusOff} />
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+        <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)' }}>How many</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <button type="button" onClick={() => setQuantity((q) => Math.max(1, q - 1))} disabled={quantity <= 1} aria-label="One fewer" style={{ ...stepBtnStyle, opacity: quantity <= 1 ? 0.4 : 1 }}>−</button>
+          <span style={{ minWidth: 24, textAlign: 'center', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }} aria-live="polite">{quantity}</span>
+          <button type="button" onClick={() => setQuantity((q) => Math.min(MAX_QUANTITY, q + 1))} disabled={quantity >= MAX_QUANTITY} aria-label="One more" style={{ ...stepBtnStyle, opacity: quantity >= MAX_QUANTITY ? 0.4 : 1 }}>+</button>
+        </div>
       </div>
 
       {(ml || abv) && (
         <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: 'var(--color-accent-dark)' }}>
-          {units.toFixed(1)} units
+          {quantity > 1
+            ? `${(perDrink * quantity).toFixed(1)} units (${perDrink.toFixed(1)} each)`
+            : `${perDrink.toFixed(1)} units`}
         </p>
       )}
-
+      <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>
+        Drinks you add are remembered. Start typing a name to bring one back.
+      </p>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
         <button onClick={onCancel} style={btnGoldOutline}>Cancel</button>
-        <button onClick={handleSubmit} disabled={!canSave} style={{ ...btnGold, opacity: canSave ? 1 : 0.5, cursor: canSave ? 'pointer' : 'not-allowed' }}>Save</button>
+        <button onClick={handleSubmit} disabled={!canSave} style={{ ...btnGold, opacity: canSave ? 1 : 0.5, cursor: canSave ? 'pointer' : 'not-allowed' }}>
+          {quantity > 1 ? `Add ${quantity} drinks` : 'Save'}
+        </button>
       </div>
     </>
   )
@@ -247,4 +328,12 @@ const deleteBtnStyle: React.CSSProperties = {
 }
 const inputStyle: React.CSSProperties = {
   width: '100%', boxSizing: 'border-box', padding: '10px 12px', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', fontSize: 'var(--text-sm)', backgroundColor: 'var(--color-bg)', color: 'var(--color-text-primary)', outline: 'none', transition: 'border-color var(--transition-fast)', fontFamily: 'var(--font-sans)',
+}
+const stepBtnStyle: React.CSSProperties = {
+  width: 36, height: 36, borderRadius: '50%', border: '1.5px solid var(--color-accent)', background: 'var(--color-accent-light)',
+  color: 'var(--color-accent-dark)', fontSize: 20, lineHeight: 1, cursor: 'pointer', fontFamily: 'var(--font-sans)',
+}
+const suggestionStyle: React.CSSProperties = {
+  display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, padding: '10px 12px',
+  border: 0, background: 'none', color: 'var(--color-text-primary)', fontSize: 'var(--text-sm)', fontFamily: 'var(--font-sans)', textAlign: 'left', cursor: 'pointer',
 }

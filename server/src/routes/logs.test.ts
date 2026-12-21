@@ -69,3 +69,25 @@ describe('DELETE /api/logs/:id', () => {
     expect(res.status).toBe(404)
   })
 })
+
+describe('water and saved food days', () => {
+  afterEach(() => {
+    getDb().prepare("DELETE FROM food_days WHERE date = '2036-02-02'").run()
+    getDb().prepare("DELETE FROM habit_logs WHERE date = '2036-02-02'").run()
+  })
+
+  it('locks water, but not other habits, once the food day is saved', async () => {
+    const water = await request(app).post('/api/logs').send({ date: '2036-02-02', habit_key: 'water_ml', value: 500 })
+    expect(water.status).toBe(201)
+    await request(app).post('/api/food/days/2036-02-02/confirm')
+
+    expect((await request(app).post('/api/logs').send({ date: '2036-02-02', habit_key: 'water_ml', value: 1000 })).status).toBe(409)
+    expect((await request(app).delete(`/api/logs/${water.body.id}`)).status).toBe(409)
+    expect((await request(app).post('/api/logs').send({ date: '2036-02-02', habit_key: 'pressups', value: 20 })).status).toBe(201)
+
+    // The saved amount is untouched, and reopening the day unlocks water again
+    expect((await request(app).get('/api/logs?date=2036-02-02')).body.logs.find((l: { habit_key: string }) => l.habit_key === 'water_ml').value).toBe(500)
+    await request(app).delete('/api/food/days/2036-02-02/confirm')
+    expect((await request(app).post('/api/logs').send({ date: '2036-02-02', habit_key: 'water_ml', value: 1000 })).status).toBe(201)
+  })
+})

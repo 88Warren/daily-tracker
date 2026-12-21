@@ -23,10 +23,11 @@ Last updated: 15 Dec 2026. All data is imported into production via the CSV impo
    - Decide where it goes (e.g. an S3-compatible bucket, Google Drive, Dropbox, or another machine), and how the app authenticates (keep credentials in env vars, never in the repo).
    - Decide how many copies to keep off-server, and whether to encrypt the file before it leaves the VPS since it holds personal health data.
    - Show the last successful upload in Settings > Backup, and test restoring from the off-server copy.
-5. **Move the water log into the food log**
-   - Water is part of the day's food log, so the water card should move from the Today dashboard to the Food page, next to the calories and protein for the day.
-   - Decide how it looks there (a card in the day's entries or a row above them) and whether it stays on the Today dashboard as a small summary.
-   - Check the Week, Month and Year views and the water reminder still read the same data.
+5. **Count alcohol calories in the daily calories**
+   - Work out the calories in each logged drink and add them to the day's calorie total, so the calorie tracker and the Food page include what you drank.
+   - Decide how calories are worked out (alcohol is about 7 kcal per gram, so it comes from the volume and strength already saved, but beer and wine also have carbohydrate calories) and whether you can enter a drink's calories yourself.
+   - Decide where it shows: a separate "Alcohol" line in the day's food log or folded into the calorie ring, and how the Week, Month and Year views and the calorie target treat it.
+   - Check what happens to drinks already logged, which have no calories saved, and to drink-free days.
 ## Suggested (agreed, to look at tomorrow)
 
 - **Tests**: add server tests for goal handling once item 1 is decided (`npm test --workspace=server`). The CSV import has tests.

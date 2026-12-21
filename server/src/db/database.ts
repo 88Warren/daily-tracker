@@ -329,6 +329,16 @@ export function initDb(): void {
     );
   `)
   db.exec(`
+    -- Drinks you have logged before, so they can be picked again instead of typed
+    CREATE TABLE IF NOT EXISTS saved_drinks (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      ml          REAL NOT NULL,
+      abv         REAL NOT NULL,
+      last_used   TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `)
+  db.exec(`
     -- Training programmes: a named list of days, each with exercise slots (days stored as JSON)
     CREATE TABLE IF NOT EXISTS workout_programmes (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,

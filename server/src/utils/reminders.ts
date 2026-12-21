@@ -17,7 +17,7 @@ export const REMINDERS: Reminder[] = [
   { kind: 'pressups', label: 'Press-ups', defaultTime: '10:30', title: 'Do your press-ups', body: 'Then log them.', url: '/' },
   { kind: 'exercise', label: 'Exercise', defaultTime: '12:30', title: 'Log your exercise', body: 'A run, a walk or weights. Aim to be done before 2pm.', url: '/' },
   { kind: 'food', label: 'Food', defaultTime: '17:30', title: 'Log your food', body: 'Calories and protein for today, before 7pm.', url: '/food' },
-  { kind: 'water', label: 'Water', defaultTime: '18:45', title: 'Log your water', body: 'Water for today, before 8pm.', url: '/' },
+  { kind: 'water', label: 'Water', defaultTime: '18:45', title: 'Log your water', body: 'Water for today, before 8pm.', url: '/food' },
   { kind: 'alcohol', label: 'Alcohol', defaultTime: '21:00', title: "Log today's alcohol", body: 'Add your drinks, or mark a drink-free day.', url: '/' },
 ]
 

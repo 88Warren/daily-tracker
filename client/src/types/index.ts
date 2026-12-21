@@ -172,6 +172,14 @@ export interface DrinkEntry {
   created_at: string
 }
 
+/** A drink you have logged before, kept so it can be picked again. */
+export interface SavedDrink {
+  id: number
+  name: string
+  ml: number
+  abv: number
+}
+
 export interface DrinksResponse {
   date: string
   entries: DrinkEntry[]
