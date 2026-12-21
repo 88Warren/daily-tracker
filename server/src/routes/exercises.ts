@@ -32,6 +32,50 @@ function cleanKg(v: unknown): number | null {
   return Number.isFinite(n) && n >= 0 ? n : null
 }
 
+/** Whether the name appears in any logged set (as the exercise or a superset partner) or in a programme slot. */
+function isUsed(name: string): boolean {
+  const db = getDb()
+  if (db.prepare('SELECT 1 FROM workout_sets WHERE exercise = ? OR superset_with = ? LIMIT 1').get(name, name)) return true
+  const programmes = db.prepare('SELECT days FROM workout_programmes').all() as Array<{ days: string }>
+  for (const p of programmes) {
+    try {
+      for (const d of JSON.parse(p.days) as Array<{ exercises?: unknown }>) {
+        if (Array.isArray(d.exercises) && d.exercises.includes(name)) return true
+      }
+    } catch { /* ignore a programme with unreadable days */ }
+  }
+  return false
+}
+
+/** Points every logged set (and superset partner) and programme slot at `to` instead of `from`. */
+function renameReferences(from: string, to: string) {
+  const db = getDb()
+  db.prepare('UPDATE workout_sets SET exercise = ? WHERE exercise = ?').run(to, from)
+  db.prepare('UPDATE workout_sets SET superset_with = ? WHERE superset_with = ?').run(to, from)
+  const programmes = db.prepare('SELECT id, days FROM workout_programmes').all() as Array<{ id: number; days: string }>
+  for (const p of programmes) {
+    let changed = false
+    let days: Array<{ exercises?: unknown }>
+    try { days = JSON.parse(p.days) } catch { continue }
+    for (const d of days) {
+      if (!Array.isArray(d.exercises)) continue
+      d.exercises = d.exercises.map((x) => {
+        if (x === from) { changed = true; return to }
+        return x
+      })
+    }
+    if (changed) db.prepare('UPDATE workout_programmes SET days = ? WHERE id = ?').run(JSON.stringify(days), p.id)
+  }
+}
+
+/** Takes a name out of the exercise list: its own settings go, and a built-in name is hidden. */
+function dropFromList(name: string, builtin: boolean) {
+  const db = getDb()
+  db.prepare('DELETE FROM custom_exercises WHERE name = ?').run(name)
+  db.prepare('DELETE FROM exercise_body_parts WHERE name = ?').run(name)
+  if (builtin) db.prepare('INSERT OR IGNORE INTO hidden_exercises (name) VALUES (?)').run(name)
+}
+
 // GET /api/exercises — user-created exercises, plus built-in names that have been renamed away
 router.get('/', (_req: Request, res: Response) => {
   const db = getDb()
@@ -189,6 +233,45 @@ router.put('/edit', (req: Request, res: Response) => {
   run()
 
   res.json(db.prepare('SELECT * FROM custom_exercises WHERE name = ?').get(newName))
+})
+
+// POST /api/exercises/remove — body { name, builtin? }. Removes an exercise that has never been used.
+// One with logged sets or a place in a programme is refused: merge it into another exercise instead.
+router.post('/remove', (req: Request, res: Response) => {
+  const name = cleanName(req.body?.name)
+  if (!name) {
+    res.status(400).json({ error: 'name is required' })
+    return
+  }
+  if (isUsed(name)) {
+    res.status(409).json({ error: 'This exercise has logged sets or is in a programme. Merge it into another exercise instead.', used: true })
+    return
+  }
+  getDb().transaction(() => dropFromList(name, req.body?.builtin === true))()
+  res.json({ removed: true, name })
+})
+
+// POST /api/exercises/merge — body { from, into, builtin? }. For duplicates: everything logged under `from`
+// (sets, superset partners, programme slots) moves to `into`, then `from` is removed from the list.
+router.post('/merge', (req: Request, res: Response) => {
+  const from = cleanName(req.body?.from)
+  const into = cleanName(req.body?.into)
+  if (!from || !into) {
+    res.status(400).json({ error: 'from and into are required' })
+    return
+  }
+  if (from.toLowerCase() === into.toLowerCase()) {
+    res.status(400).json({ error: 'Choose a different exercise to merge into' })
+    return
+  }
+  const db = getDb()
+  const sets = db.transaction(() => {
+    const moved = (db.prepare('SELECT COUNT(*) AS n FROM workout_sets WHERE exercise = ? OR superset_with = ?').get(from, from) as { n: number }).n
+    renameReferences(from, into)
+    dropFromList(from, req.body?.builtin === true)
+    return moved
+  })()
+  res.json({ merged: true, from, into, sets_moved: sets })
 })
 
 // DELETE /api/exercises/:id — logged sets and programmes are not touched

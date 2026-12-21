@@ -19,7 +19,7 @@ import {
   activateProgramme,
   deleteProgramme,
 } from '../api/programmes'
-import { getExerciseLists, getUsedExercises, createCustomExercise, editExercise, deleteCustomExercise } from '../api/exercises'
+import { getExerciseLists, getUsedExercises, createCustomExercise, editExercise, deleteCustomExercise, removeExercise, mergeExercises } from '../api/exercises'
 import { BODY_PARTS, bodyPartsFor } from '../utils/bodyParts'
 import type { BodyPart } from '../utils/bodyParts'
 import type { WorkoutSet, Programme, ProgrammeDay, CustomExercise, ExerciseUnit, UsedExercise } from '../types'
@@ -266,7 +266,11 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
   const [editKg, setEditKg] = useState('')
   const [editUnit, setEditUnit] = useState<ExerciseUnit>('reps')
   const [editError, setEditError] = useState('')
-  const [editBusy, setEditBusy] = useState(false)
+  // Deleting a duplicate that has history is done by merging it into the exercise it duplicates
+  const [editMode, setEditMode] = useState<'edit' | 'merge'>('edit')
+  const [mergeQuery, setMergeQuery] = useState('')
+  const [mergeInto, setMergeInto] = useState<string | null>(null)
+const [editBusy, setEditBusy] = useState(false)
 
   // Library search
   const [libQuery, setLibQuery] = useState('')
@@ -513,6 +517,9 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
     setEditUnit(m.unit)
     setEditParts(bodyPartsFor(name, savedParts))
     setEditError('')
+    setEditMode('edit')
+    setMergeQuery('')
+    setMergeInto(null)
     setEditOpen(true)
   }
 
@@ -548,6 +555,47 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
     } catch (err) {
       const status = (err as { response?: { status?: number } }).response?.status
       setEditError(status === 409 ? 'That exercise already exists.' : 'Could not save the exercise. Check the server and try again.')
+    } finally {
+      setEditBusy(false)
+    }
+  }
+
+  // Delete from the edit window: an unused exercise goes straight away, one with history has to be merged
+  async function handleDeleteFromEdit() {
+    const inProgramme = programmes.some((p) => p.days.some((d) => d.exercises.includes(editFrom)))
+    if (usedNames.has(editFrom) || inProgramme) {
+      setEditMode('merge')
+      return
+    }
+    if (!window.confirm(`Delete "${editFrom}" from your exercises?`)) return
+    setEditBusy(true)
+    try {
+      await removeExercise(editFrom, editBuiltin)
+      loadExerciseLists()
+      setEditOpen(false)
+    } catch (err) {
+      const status = (err as { response?: { status?: number } }).response?.status
+      if (status === 409) setEditMode('merge')
+      else setEditError('Could not delete the exercise. Check the server and try again.')
+    } finally {
+      setEditBusy(false)
+    }
+  }
+
+  async function handleMerge() {
+    if (!mergeInto) return
+    if (!window.confirm(`Move everything logged as "${editFrom}" to "${mergeInto}" and remove "${editFrom}"? This cannot be undone.`)) return
+    setEditBusy(true)
+    try {
+      await mergeExercises(editFrom, mergeInto, editBuiltin)
+      loadExerciseLists()
+      const [list, day, best] = await Promise.all([getProgrammes(), getWorkouts(today), getBestSets(today)])
+      setProgrammes(list)
+      setSets(day.sets)
+      setBestBy(best)
+      setEditOpen(false)
+    } catch {
+      setEditError('Could not merge the exercises. Check the server and try again.')
     } finally {
       setEditBusy(false)
     }
@@ -697,8 +745,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
   }, [usedEx])
   const partsOf = (name: string) => bodyPartsFor(name, savedParts)
 
-  // Matches the name or a body part ("biceps"); with a body part chosen, the exercises you have
-  // not done for longest come first and the ones never logged come last
+  // Matches the name or a body part ("biceps"). The list is always in alphabetical order.
   function searchExercises(query: string, part: PartFilterValue): string[] {
     const q = query.trim().toLowerCase()
     const found = allEx.filter((n) => {
@@ -706,15 +753,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
       if (part === 'untagged' ? parts.length > 0 : part !== null && !parts.includes(part)) return false
       return !q || n.toLowerCase().includes(q) || parts.some((p) => p.toLowerCase().includes(q))
     })
-    if (part === null || part === 'untagged') return found
-    return [...found].sort((a, b) => {
-      const da = lastDoneBy[a] ?? null
-      const db = lastDoneBy[b] ?? null
-      if (da === db) return a.localeCompare(b)
-      if (da === null) return 1
-      if (db === null) return -1
-      return da < db ? -1 : 1
-    })
+    return found
   }
   const filteredLib = searchExercises(libQuery, libPart)
   const filteredPicker = searchExercises(pickerQuery, pickerPart)
@@ -1000,7 +1039,55 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
       </Modal>
 
       {/* ── Edit exercise modal ── */}
-      <Modal open={editOpen} onClose={() => setEditOpen(false)} title="Edit exercise">
+      <Modal open={editOpen} onClose={() => setEditOpen(false)} title={editMode === 'merge' ? 'Merge exercise' : 'Edit exercise'}>
+      {editMode === 'merge' ? (
+        <>
+          <p style={{ margin: 0, fontSize: 'var(--text-sm)' }}>
+            <b>{editFrom}</b> has logged sets or is in a programme, so it can't just be deleted. Merge it into the exercise it duplicates: its sets, superset partners and programme slots move there, and this name is removed.
+          </p>
+          <input
+            type="search"
+            placeholder="Search for the exercise to keep…"
+            value={mergeQuery}
+            onChange={(e) => setMergeQuery(e.target.value)}
+            style={inputStyle}
+            autoFocus
+          />
+          <div style={{ maxHeight: 220, overflowY: 'auto', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)' }}>
+            {allEx
+              .filter((n) => n !== editFrom && n.toLowerCase().includes(mergeQuery.trim().toLowerCase()))
+              .map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setMergeInto(n)}
+                  style={{
+                    ...libRowBtnStyle,
+                    padding: '10px 12px',
+                    fontSize: 'var(--text-sm)',
+                    backgroundColor: mergeInto === n ? 'var(--color-accent-light)' : 'transparent',
+                    fontWeight: mergeInto === n ? 700 : 400,
+                    borderTop: '1px solid var(--color-border)',
+                  }}
+                >
+                  {n}
+                </button>
+              ))}
+          </div>
+          {editError && <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', margin: 0 }}>{editError}</p>}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <button onClick={() => { setEditMode('edit'); setMergeInto(null) }} disabled={editBusy} style={outlineBtnStyle}>Back</button>
+            <button
+              onClick={handleMerge}
+              disabled={!mergeInto || editBusy}
+              style={{ ...goldBtnStyle, opacity: !mergeInto || editBusy ? 0.5 : 1 }}
+            >
+              {editBusy ? 'Merging…' : mergeInto ? 'Merge' : 'Choose one'}
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
         <label style={labelStyle}>
           Name
           <input
@@ -1049,6 +1136,11 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
             The new name is also applied to sets you have already logged and to your programmes.
           </p>
         )}
+        <div>
+          <button type="button" onClick={handleDeleteFromEdit} disabled={editBusy} style={{ ...linkBtnStyle, color: 'var(--color-text-muted)' }}>
+            Delete this exercise
+          </button>
+        </div>
         {editError && (
           <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', margin: 0 }}>{editError}</p>
         )}
@@ -1062,6 +1154,8 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
             {editBusy ? 'Saving…' : 'Save'}
           </button>
         </div>
+              </>
+      )}
       </Modal>
 
       {/* ── Programmes modal ── */}
@@ -1359,7 +1453,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
         <div style={{ padding: '10px 0 4px' }}>
           <h2 style={panelTitleStyle}>Exercises</h2>
           <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', marginTop: 2 }}>
-            Tap a name to log it. Pick a body part to find one you haven't done for a while, or Edit to rename it, change its body parts or count it in seconds.
+            Tap a name to log it. Pick a body part to narrow the list. Each shows when you last did it. Edit renames an exercise, changes its body parts, counts it in seconds or deletes it.
           </p>
           <button onClick={() => openNewExercise()} style={{ ...linkBtnStyle, marginTop: 6 }}>+ Add exercise</button>
         </div>

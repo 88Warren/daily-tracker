@@ -51,3 +51,14 @@ export async function editExercise(payload: {
 export async function deleteCustomExercise(id: number): Promise<void> {
   await api.delete(`/exercises/${id}`)
 }
+
+/** Removes an exercise that has never been logged or put in a programme. Refused (409) if it has been. */
+export async function removeExercise(name: string, builtin: boolean): Promise<void> {
+  await api.post('/exercises/remove', { name, builtin })
+}
+
+/** For duplicates: everything logged under `from` moves to `into`, and `from` leaves the list. */
+export async function mergeExercises(from: string, into: string, builtin: boolean): Promise<{ sets_moved: number }> {
+  const res = await api.post<{ sets_moved: number }>('/exercises/merge', { from, into, builtin })
+  return res.data
+}

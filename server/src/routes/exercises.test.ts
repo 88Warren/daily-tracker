@@ -123,3 +123,55 @@ describe('exercise body parts', () => {
     expect(list.body.body_parts['Renamed Pull']).toEqual([])
   })
 })
+
+describe('removing and merging exercises', () => {
+  it('removes an unused exercise, and hides a built-in one', async () => {
+    await request(app).post('/api/exercises').send({ name: 'Test Spare' })
+    expect((await request(app).post('/api/exercises/remove').send({ name: 'Test Spare' })).status).toBe(200)
+    expect((await request(app).get('/api/exercises')).body.exercises.some((e: { name: string }) => e.name === 'Test Spare')).toBe(false)
+
+    expect((await request(app).post('/api/exercises/remove').send({ name: 'Test Built In', builtin: true })).status).toBe(200)
+    expect((await request(app).get('/api/exercises')).body.hidden).toContain('Test Built In')
+    expect((await request(app).post('/api/exercises/remove').send({ name: ' ' })).status).toBe(400)
+  })
+
+  it('refuses to remove an exercise with logged sets, or in a programme', async () => {
+    getDb().prepare("INSERT INTO workout_sets (date, exercise, reps) VALUES ('2031-08-01', 'Test Logged Twice', 8)").run()
+    const logged = await request(app).post('/api/exercises/remove').send({ name: 'Test Logged Twice' })
+    expect(logged.status).toBe(409)
+    expect(logged.body.used).toBe(true)
+
+    getDb().prepare("INSERT INTO workout_programmes (name, days) VALUES ('Test prog', ?)").run(JSON.stringify([{ name: 'D', exercises: ['Test Slotted Only'] }]))
+    expect((await request(app).post('/api/exercises/remove').send({ name: 'Test Slotted Only' })).status).toBe(409)
+  })
+
+  it('merges a duplicate into another exercise, moving sets, superset partners and programme slots', async () => {
+    const db = getDb()
+    db.prepare("INSERT INTO workout_sets (date, exercise, kg, reps) VALUES ('2031-08-02', 'Test Dup', 50, 8), ('2031-08-03', 'Test Keep', 55, 8)").run()
+    db.prepare("INSERT INTO workout_sets (date, exercise, reps, superset_with) VALUES ('2031-08-04', 'Test Row', 10, 'Test Dup')").run()
+    db.prepare("INSERT INTO workout_programmes (name, days) VALUES ('Test prog', ?)").run(JSON.stringify([{ name: 'D', exercises: ['Test Dup', 'Test Row'] }]))
+    await request(app).post('/api/exercises').send({ name: 'Test Dup' })
+    await request(app).put('/api/exercises/edit').send({ name: 'Test Dup', body_parts: ['Back'] })
+
+    const res = await request(app).post('/api/exercises/merge').send({ from: 'Test Dup', into: 'Test Keep' })
+    expect(res.status).toBe(200)
+    expect(res.body.sets_moved).toBe(2)
+
+    expect(db.prepare("SELECT COUNT(*) AS n FROM workout_sets WHERE exercise = 'Test Keep'").get()).toEqual({ n: 2 })
+    expect(db.prepare("SELECT COUNT(*) AS n FROM workout_sets WHERE exercise = 'Test Dup' OR superset_with = 'Test Dup'").get()).toEqual({ n: 0 })
+    expect(db.prepare("SELECT superset_with FROM workout_sets WHERE date = '2031-08-04'").get()).toEqual({ superset_with: 'Test Keep' })
+    const prog = db.prepare("SELECT days FROM workout_programmes WHERE name = 'Test prog'").get() as { days: string }
+    expect(JSON.parse(prog.days)[0].exercises).toEqual(['Test Keep', 'Test Row'])
+    const list = await request(app).get('/api/exercises')
+    expect(list.body.exercises.some((e: { name: string }) => e.name === 'Test Dup')).toBe(false)
+    expect(list.body.body_parts['Test Dup']).toBeUndefined()
+  })
+
+  it('hides a built-in name that was merged away, and rejects merging into itself', async () => {
+    await request(app).post('/api/exercises/merge').send({ from: 'Test Built In Dup', into: 'Test Keep', builtin: true })
+    expect((await request(app).get('/api/exercises')).body.hidden).toContain('Test Built In Dup')
+    expect((await request(app).post('/api/exercises/merge').send({ from: 'Test Keep', into: 'test keep' })).status).toBe(400)
+    expect((await request(app).post('/api/exercises/merge').send({ from: 'Test Keep' })).status).toBe(400)
+  })
+})
+

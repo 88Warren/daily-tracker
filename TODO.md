@@ -18,9 +18,10 @@ Last updated: 15 Dec 2026. All data is imported into production via the CSV impo
    - Decide where it goes (e.g. an S3-compatible bucket, Google Drive, Dropbox, or another machine), and how the app authenticates (keep credentials in env vars, never in the repo).
    - Decide how many copies to keep off-server, and whether to encrypt the file before it leaves the VPS since it holds personal health data.
    - Show the last successful upload in Settings > Backup, and test restoring from the off-server copy.
-4. **Add the Garmin numbers to Year in review**
+4. **Garmin: Year in review numbers and yoga**
    - The Strava numbers on the Year in review are still typed in by hand. Fill days active, distance and time from the synced Garmin runs and walks.
-   - Decide whether to also bring in other Garmin activity types (strength, yoga) and whether the key's expiry should send a reminder notification before it stops working, not just after.
+   - Bring yoga in from Garmin too, once new yearly goals can be added (item 1), so it can have its own goal. Strength sessions are not wanted.
+   - Consider a notification a week or so before the Garmin key expires, not just after it stops working.
 ## Suggested (agreed, to look at tomorrow)
 
 - **Tests**: add server tests for goal handling once item 1 is decided (`npm test --workspace=server`). The CSV import has tests.
