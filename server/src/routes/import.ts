@@ -3,8 +3,9 @@ import { getDb } from '../db/database'
 import { parseParkrunNote } from '../utils/parkrunNote'
 import {
   IMPORT_KINDS, ImportKind, ColumnError, KM_PER_MILE,
-  parseRunningWalking, parseBooks, parseDates, parseDrinks, parseBodyMetrics, parseParkruns, parseWorkoutSets,
+  parseRunningWalking, parseBooks, parseDates, parseDrinks, parseBodyMetrics, parseParkruns, parseWorkoutSets, parseMeals,
 } from '../utils/csvImport'
+import { saveIngredients } from './meals'
 
 const router = Router()
 type Database = ReturnType<typeof getDb>
@@ -226,6 +227,31 @@ function planFor(db: Database, kind: ImportKind, text: string, opts: PlanOptions
         write: () => {
           const ins = db.prepare('INSERT INTO workout_sets (date, exercise, kg, reps, source) VALUES (?, ?, ?, ?, ?)')
           for (const s of fresh) ins.run(s.date, s.exercise, s.kg, s.reps, SOURCE)
+        },
+      }
+    }
+    case 'meals_and_recipes': {
+      const { records, warnings } = parseMeals(text)
+      // A meal already in the app (same type and name) is left exactly as it is, so edits are never overwritten
+      const have = new Set(
+        (db.prepare('SELECT kind, name FROM meals').all() as Array<{ kind: string; name: string }>).map((m) => `${m.kind}|${m.name.toLowerCase()}`),
+      )
+      const fresh = records.filter((m) => !have.has(`${m.kind}|${m.name.toLowerCase()}`))
+      return {
+        counts: {
+          meals: fresh.filter((m) => m.kind === 'meal').length,
+          recipes: fresh.filter((m) => m.kind === 'recipe').length,
+          ingredients: fresh.reduce((n, m) => n + m.ingredients.length, 0),
+          already_in_app: records.length - fresh.length,
+        },
+        dates: [],
+        warnings,
+        write: () => {
+          const ins = db.prepare('INSERT INTO meals (kind, name, servings, method, source_url) VALUES (?, ?, ?, ?, ?)')
+          for (const m of fresh) {
+            const id = Number(ins.run(m.kind, m.name, m.servings, m.method, m.link).lastInsertRowid)
+            saveIngredients(db, id, m.ingredients)
+          }
         },
       }
     }

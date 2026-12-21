@@ -12,6 +12,7 @@ export const IMPORT_KINDS = [
   'parkruns',
   'weights_sessions',
   'workout_sets',
+  'meals_and_recipes',
 ] as const
 export type ImportKind = (typeof IMPORT_KINDS)[number]
 
@@ -25,6 +26,7 @@ export const KIND_COLUMNS: Record<ImportKind, string[]> = {
   parkruns: ['date', 'type', 'event', 'time?'],
   weights_sessions: ['date'],
   workout_sets: ['date', 'exercise', 'kg?', 'reps'],
+  meals_and_recipes: ['type?', 'name', 'servings?', 'ingredient?', 'amount?', 'unit?', 'kcal?', 'protein_g?', 'method?', 'link?'],
 }
 
 // Kinds whose value columns are all optional still need at least one of them
@@ -53,6 +55,15 @@ const ALIASES: Record<string, string[]> = {
   exercise: ['exercise'],
   kg: ['kg', 'weightkg', 'weight'],
   reps: ['reps'],
+  name: ['name', 'mealname', 'recipename'],
+  servings: ['servings', 'serves'],
+  ingredient: ['ingredient', 'ingredients'],
+  amount: ['amount', 'quantity', 'qty'],
+  unit: ['unit'],
+  kcal: ['kcal', 'calories', 'cal'],
+  protein_g: ['proteing', 'protein'],
+  method: ['method', 'directions', 'instructions'],
+  link: ['link', 'url', 'source'],
 }
 
 const normHeader = (h: string) => h.toLowerCase().replace(/[\s_()\-.]/g, '')
@@ -399,4 +410,87 @@ export function parseWorkoutSets(text: string): Parsed<SetRow> {
     records.push({ date, exercise, kg, reps })
   }
   return { records, warnings: problems.list(table.notes) }
+}
+
+// ── Meals and recipes ─────────────────────────────────────────────────────────
+// One row per ingredient, with the meal's details repeated. Calories and protein are per 100 g or
+// 100 ml, or per single item when the unit is "each". Meals with no ingredient have a single row.
+
+export interface MealIngredientRow { name: string; amount: number; unit: 'g' | 'ml' | 'each'; kcal: number; protein: number }
+export interface MealRecord {
+  kind: 'meal' | 'recipe'
+  name: string
+  servings: number
+  method: string
+  link: string | null
+  ingredients: MealIngredientRow[]
+}
+
+const MAX_MEAL_INGREDIENTS = 60
+
+const UNIT_WORDS: Record<string, MealIngredientRow['unit']> = {
+  '': 'g', g: 'g', gram: 'g', grams: 'g', gm: 'g',
+  ml: 'ml', millilitre: 'ml', millilitres: 'ml', milliliter: 'ml', milliliters: 'ml',
+  each: 'each', item: 'each', items: 'each', piece: 'each', pieces: 'each', whole: 'each',
+}
+
+function webLink(raw: string): string | null {
+  if (!raw) return null
+  try {
+    const u = new URL(raw)
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.toString() : null
+  } catch {
+    return null
+  }
+}
+
+export function parseMeals(text: string): Parsed<MealRecord> {
+  const problems = new Problems()
+  const table = readTable('meals_and_recipes', text)
+  const byKey = new Map<string, MealRecord>()
+  for (const { line, get } of table.rows) {
+    const typeWord = get('type').toLowerCase()
+    const kind = ['', 'meal', 'meals'].includes(typeWord) ? 'meal' : ['recipe', 'recipes'].includes(typeWord) ? 'recipe' : null
+    if (!kind) { problems.add('type is not meal or recipe', line); continue }
+    const name = get('name').replace(/\s+/g, ' ').slice(0, 80)
+    if (!name) { problems.add('no name', line); continue }
+    const servings = parseNumber(get('servings'))
+    if (servings !== null && (Number.isNaN(servings) || servings <= 0 || servings > 100)) { problems.add('servings must be more than 0 and at most 100', line); continue }
+
+    const ingredient = get('ingredient').replace(/\s+/g, ' ').slice(0, 80)
+    let row: MealIngredientRow | null = null
+    if (ingredient) {
+      const amount = parseNumber(get('amount'))
+      const unit = UNIT_WORDS[get('unit').toLowerCase()]
+      if (!unit) { problems.add('unit is not g, ml or each', line); continue }
+      if (amount === null || Number.isNaN(amount) || amount <= 0 || amount > (unit === 'each' ? 1000 : 100000)) { problems.add('amount is not a number above 0', line); continue }
+      const kcal = parseNumber(get('kcal')) ?? 0
+      const protein = parseNumber(get('protein_g')) ?? 0
+      const maxKcal = unit === 'each' ? 5000 : 1000
+      const maxProtein = unit === 'each' ? 500 : 100
+      if (Number.isNaN(kcal) || Number.isNaN(protein) || kcal < 0 || kcal > maxKcal || protein < 0 || protein > maxProtein) {
+        problems.add('calories or protein is not a sensible number', line)
+        continue
+      }
+      row = { name: ingredient, amount, unit, kcal, protein }
+    } else if (get('amount')) {
+      problems.add('an amount with no ingredient', line)
+      continue
+    }
+
+    const key = `${kind}|${name.toLowerCase()}`
+    let meal = byKey.get(key)
+    if (!meal) {
+      meal = { kind, name, servings: servings ?? 1, method: '', link: null, ingredients: [] }
+      byKey.set(key, meal)
+    }
+    // Details repeat on every row; the first one that has them is used
+    if (!meal.method && get('method')) meal.method = get('method').slice(0, 10000)
+    if (!meal.link) meal.link = webLink(get('link').slice(0, 500))
+    if (row) {
+      if (meal.ingredients.length >= MAX_MEAL_INGREDIENTS) { problems.add(`more than ${MAX_MEAL_INGREDIENTS} ingredients in one meal`, line); continue }
+      meal.ingredients.push(row)
+    }
+  }
+  return { records: [...byKey.values()], warnings: problems.list(table.notes) }
 }

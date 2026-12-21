@@ -3,7 +3,7 @@ import app from '../index'
 import { getDb } from '../db/database'
 import { buildExportFiles } from './export'
 import {
-  parseDate, parseDuration, formatDuration, parseRunningWalking, parseBooks, parseBodyMetrics, parseParkruns, parseWorkoutSets, ColumnError,
+  parseDate, parseDuration, formatDuration, parseRunningWalking, parseBooks, parseBodyMetrics, parseParkruns, parseWorkoutSets, parseMeals, ColumnError,
 } from '../utils/csvImport'
 
 // All test rows use 2031 dates (and "ZZ Test" book titles) so cleanup cannot touch anything else
@@ -17,6 +17,8 @@ function cleanup() {
   db.prepare("DELETE FROM workout_sets WHERE date LIKE '2031-%'").run()
   db.prepare("DELETE FROM workout_days WHERE date LIKE '2031-%'").run()
   db.prepare("DELETE FROM books WHERE title LIKE 'ZZ Test%'").run()
+  db.prepare("DELETE FROM meals WHERE name LIKE 'ZZ Test%'").run()
+  db.prepare("DELETE FROM ingredient_library WHERE name LIKE 'ZZ Test%'").run()
 }
 afterEach(cleanup)
 
@@ -235,6 +237,10 @@ describe('export and import round trip', () => {
     db.prepare("INSERT INTO workout_sets (date, exercise, kg, reps) VALUES ('2031-06-05', 'Squat', 60, 8), ('2031-06-05', 'Squat', 60, 8), ('2031-06-05', 'BW Dips', NULL, 12)").run()
     db.prepare("INSERT INTO books (title, author, format, status, finished_at) VALUES ('ZZ Test Audio, Vol 1', 'Someone', 'Audiobook', 'Finished', '2031-06-20')").run()
 
+    const m1 = db.prepare("INSERT INTO meals (kind, name, servings, method, source_url) VALUES ('recipe', 'ZZ Test Pancakes, fluffy', 2, 'Mix, rest 10 min.\nFry in a hot pan.', 'https://example.com/pancakes')").run()
+    db.prepare("INSERT INTO meal_ingredients (meal_id, position, name, amount, unit, kcal, protein) VALUES (?, 0, 'ZZ Test Flour', 100, 'g', 364, 10), (?, 1, 'ZZ Test Milk', 250, 'ml', 46, 3.4), (?, 2, 'ZZ Test Egg', 2, 'each', 72, 6.3)")
+      .run(m1.lastInsertRowid, m1.lastInsertRowid, m1.lastInsertRowid)
+    db.prepare("INSERT INTO meals (kind, name, servings) VALUES ('meal', 'ZZ Test Empty meal', 1.5)").run()
     const snapshot = () => ({
       activities: db.prepare("SELECT date, type, km, minutes FROM activity_entries WHERE date LIKE '2031-%' ORDER BY date, type").all(),
       drinks: db.prepare("SELECT date, units FROM drink_entries WHERE date LIKE '2031-%' ORDER BY date").all(),
@@ -243,6 +249,7 @@ describe('export and import round trip', () => {
       parkruns: db.prepare("SELECT date, goal_key, replace(note, 'import:', '') AS note FROM goal_entries WHERE date LIKE '2031-%' ORDER BY date").all(),
       sets: db.prepare("SELECT date, exercise, kg, reps FROM workout_sets WHERE date LIKE '2031-%' ORDER BY date, exercise").all(),
       books: db.prepare("SELECT title, author, format, status, finished_at FROM books WHERE title LIKE 'ZZ Test%'").all(),
+      meals: db.prepare("SELECT m.kind, m.name, m.servings, m.method, m.source_url, i.name AS ingredient, i.amount, i.unit, i.kcal, i.protein FROM meals m LEFT JOIN meal_ingredients i ON i.meal_id = m.id WHERE m.name LIKE 'ZZ Test%' ORDER BY m.name, i.position").all(),
     })
     const before = snapshot()
     const files = Object.fromEntries(buildExportFiles().map((f) => [f.name, f.data]))
@@ -257,11 +264,84 @@ describe('export and import round trip', () => {
       ['parkruns', 'parkruns.csv'],
       ['workout_sets', 'workout_sets.csv'],
       ['books', 'books.csv'],
+      ['meals_and_recipes', 'meals_and_recipes.csv'],
     ]
     for (const [kind, name] of pairs) {
       const res = await post(kind, String(files[name]))
       expect([kind, res.status, res.body.warnings]).toEqual([kind, 200, []])
     }
     expect(snapshot()).toEqual(before)
+  })
+})
+
+describe('meals and recipes import', () => {
+  const header = 'type,name,servings,ingredient,amount,unit,kcal,protein_g,method,link'
+
+  it('groups rows into meals, reading units, defaults and links', () => {
+    const { records, warnings } = parseMeals([
+      header,
+      'recipe,ZZ Test Bowl,2,Rice,150,g,130,2.7,"Cook the rice.\nAdd tofu.",https://example.com/bowl',
+      'recipe,ZZ Test Bowl,2,Soy sauce,15,millilitres,60,8,,',
+      'recipe,ZZ Test Bowl,2,Egg,1,items,72,6.3,,',
+      ',ZZ Test Plain,,Oats,40,,380,11,,javascript:alert(1)',
+      'meal,ZZ Test Nothing yet,3,,,,,,,',
+    ].join('\n'))
+    expect(warnings).toEqual([])
+    expect(records).toHaveLength(3)
+    expect(records[0]).toMatchObject({ kind: 'recipe', name: 'ZZ Test Bowl', servings: 2, method: 'Cook the rice.\nAdd tofu.', link: 'https://example.com/bowl' })
+    expect(records[0].ingredients.map((i) => [i.name, i.amount, i.unit])).toEqual([['Rice', 150, 'g'], ['Soy sauce', 15, 'ml'], ['Egg', 1, 'each']])
+    // blank type is a meal, blank servings is 1, blank unit is grams, and a script link is dropped
+    expect(records[1]).toMatchObject({ kind: 'meal', servings: 1, link: null })
+    expect(records[1].ingredients[0]).toMatchObject({ unit: 'g', kcal: 380 })
+    expect(records[2]).toMatchObject({ servings: 3, ingredients: [] })
+  })
+
+  it('skips bad rows and says why', () => {
+    const { records, warnings } = parseMeals([
+      header,
+      'dessert,ZZ Test A,1,Sugar,10,g,400,0,,',
+      'meal,,1,Sugar,10,g,400,0,,',
+      'meal,ZZ Test B,0,Sugar,10,g,400,0,,',
+      'meal,ZZ Test C,1,Sugar,abc,g,400,0,,',
+      'meal,ZZ Test D,1,Sugar,10,cups,400,0,,',
+      'meal,ZZ Test E,1,Sugar,10,g,5000,0,,',
+      'meal,ZZ Test F,1,,10,g,,,,',
+      'meal,ZZ Test G,1,Sugar,10,g,400,0,,',
+    ].join('\n'))
+    expect(records.map((r) => r.name)).toEqual(['ZZ Test G'])
+    expect(warnings).toHaveLength(7)
+    expect(warnings.join(' ')).toMatch(/type is not meal or recipe/)
+    expect(warnings.join(' ')).toMatch(/unit is not g, ml or each/)
+  })
+
+  it('needs the name column', async () => {
+    const res = await post('meals_and_recipes', 'title,servings\nA,1')
+    expect(res.status).toBe(400)
+    expect(res.body.error).toMatch(/Missing: name/)
+  })
+
+  it('imports once, then skips meals already in the app and never overwrites edits', async () => {
+    const csv = [header, 'recipe,ZZ Test Bowl,2,Rice,150,g,130,2.7,Cook it,', 'recipe,ZZ Test Bowl,2,Egg,1,each,72,6.3,,'].join('\n')
+    const dry = await post('meals_and_recipes', csv, true)
+    expect(dry.body).toMatchObject({ saved: false, counts: { meals: 0, recipes: 1, ingredients: 2, already_in_app: 0 } })
+    expect(getDb().prepare("SELECT COUNT(*) AS n FROM meals WHERE name LIKE 'ZZ Test%'").get()).toEqual({ n: 0 })
+
+    const first = await post('meals_and_recipes', csv)
+    expect(first.body).toMatchObject({ saved: true, counts: { recipes: 1, ingredients: 2 }, first: null, last: null })
+    const list = await request(app).get('/api/meals?kind=recipe')
+    const bowl = list.body.meals.find((m: { name: string }) => m.name === 'ZZ Test Bowl')
+    expect(bowl).toMatchObject({ servings: 2, ingredient_count: 2, kcal_per_serving: 134 })
+
+    // Edit it in the app, then import the same file again: the edit stays
+    await request(app).put(`/api/meals/${bowl.id}`).send({ kind: 'recipe', name: 'ZZ Test Bowl', servings: 4, ingredients: [{ name: 'Rice', amount: 100, unit: 'g', kcal: 130, protein: 2.7 }] })
+    const again = await post('meals_and_recipes', csv)
+    expect(again.body).toMatchObject({ saved: false, counts: { meals: 0, recipes: 0, already_in_app: 1 } })
+    expect((await request(app).get(`/api/meals/${bowl.id}`)).body).toMatchObject({ servings: 4 })
+  })
+
+  it('remembers imported ingredients for pre-filling later recipes', async () => {
+    await post('meals_and_recipes', [header, 'meal,ZZ Test Omelette,1,ZZ Test Egg,3,each,72,6.3,,'].join('\n'))
+    const res = await request(app).get('/api/meals/ingredients')
+    expect(res.body.ingredients.find((i: { name: string }) => i.name === 'ZZ Test Egg')).toMatchObject({ unit: 'each', kcal: 72 })
   })
 })

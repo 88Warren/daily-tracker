@@ -31,7 +31,7 @@ interface IngredientRow {
   protein: number
 }
 
-interface IngredientInput {
+export interface IngredientInput {
   name: string
   amount: number
   unit: string
@@ -132,7 +132,7 @@ function mealJson(db: Database.Database, m: MealRow) {
   return { ...m, ingredients, ...totals(ingredients, m.servings) }
 }
 
-function saveIngredients(db: Database.Database, mealId: number, list: IngredientInput[]) {
+export function saveIngredients(db: Database.Database, mealId: number, list: IngredientInput[]) {
   const insert = db.prepare(`
     INSERT INTO meal_ingredients (meal_id, position, name, amount, unit, kcal, protein)
     VALUES (?, ?, ?, ?, ?, ?, ?)

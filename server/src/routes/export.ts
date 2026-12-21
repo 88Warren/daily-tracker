@@ -16,7 +16,7 @@ const HABIT_FILES = ['water_ml', 'pressups', 'weights_session', 'drink_free']
 // Files written in the standard import format (see utils/csvImport.ts)
 const STANDARD_FILES = [
   'running_walking.csv', 'books.csv', 'alcohol_drink_free_days.csv', 'alcohol_drinks.csv',
-  'body_metrics.csv', 'parkruns.csv', 'weights_sessions.csv', 'workout_sets.csv',
+  'body_metrics.csv', 'parkruns.csv', 'weights_sessions.csv', 'workout_sets.csv', 'meals_and_recipes.csv',
 ]
 
 export function buildExportFiles(): ZipFile[] {

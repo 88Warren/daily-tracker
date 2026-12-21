@@ -10,6 +10,7 @@ export type ImportSource =
   | 'parkruns'
   | 'weights_sessions'
   | 'workout_sets'
+  | 'meals_and_recipes'
 
 export interface ImportSummary {
   source: ImportSource

@@ -728,6 +728,7 @@ const IMPORT_SOURCES: Array<{ key: ImportSource; label: string; columns: string;
   { key: 'parkruns', label: 'Parkruns', columns: 'date, type, event, time', hint: 'type is Trelai or Tourist. time is optional (25:57). Each tourist event counts once.' },
   { key: 'weights_sessions', label: 'Weights sessions', columns: 'date', hint: 'One weights session per row.' },
   { key: 'workout_sets', label: 'Workout sets', columns: 'date, exercise, kg, reps', hint: 'One row per set. Leave kg blank for bodyweight. Saved workout days are not changed.' },
+  { key: 'meals_and_recipes', label: 'Meals & recipes', columns: 'type, name, servings, ingredient, amount, unit, kcal, protein_g, method, link', hint: 'One row per ingredient, with the name, servings, method and link repeated. type is meal or recipe. unit is g, ml or each; kcal and protein_g are per 100 g or 100 ml, or per item for each. Ones already in the app are left as they are.' },
 ]
 
 const COUNT_LABELS: Record<string, string> = {
@@ -735,6 +736,7 @@ const COUNT_LABELS: Record<string, string> = {
   walks: 'walks',
   other_activities: 'other activities',
   books: 'books',
+  meals: 'meals',
   audiobooks: 'audiobooks',
   drink_free_days: 'drink-free days',
   drinks: 'drinks',
@@ -746,6 +748,8 @@ const COUNT_LABELS: Record<string, string> = {
   weights_sessions: 'weights sessions',
   sets: 'sets',
   workout_days: 'workout days',
+  recipes: 'recipes',
+  ingredients: 'ingredients',
   exercises: 'different exercises',
   already_in_app: 'already in the app (skipped)',
   replaced_in_app: 'in the app on those days, to be replaced',
@@ -808,7 +812,7 @@ function ImportFile() {
         Columns: <b>{current.columns}</b>
       </p>
       <p style={{ margin: '0 0 8px', fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>
-        {current.hint} Dates can be 2026-06-29 or 29/06/2026; a file saved by a US-format spreadsheet (12/31/2026) is spotted and read correctly. Rows already in the app are skipped, so importing a file twice is safe.
+        {current.hint}{source !== 'meals_and_recipes' && ' Dates can be 2026-06-29 or 29/06/2026; a file saved by a US-format spreadsheet (12/31/2026) is spotted and read correctly.'} Rows already in the app are skipped, so importing a file twice is safe.
       </p>
 
       <label style={{ ...labelStyle, display: 'block' }}>
