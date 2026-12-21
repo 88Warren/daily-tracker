@@ -73,6 +73,19 @@ To restore: stop the app, copy the backup file over `tracker.db`, delete `tracke
 
 ---
 
+## Garmin
+
+Settings > Garmin brings runs and walks from your Garmin watch into the app, using [Garmin's Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api), which is free and gives read-only access to your own data. It is used instead of Strava, whose API now needs a paid Strava subscription.
+
+- **Connect:** create a key on the Personal API Key page in Garmin Connect on the web, choose how long it lasts (30, 90, 180 days or a year), tell the app the same, and paste it in. The key is checked with Garmin, then kept in the database (read-only access to your Garmin data, so it is also in the backup you download). It is never sent back to the browser.
+- **Preview and import:** pick how far back to look, preview what would change, then import. After that the app checks every hour and picks up anything from the last 7 days.
+- **No duplicates:** each activity keeps its Garmin id. A run or walk already in the app on the same day with about the same distance (from the CSV import or typed in) is linked to the Garmin activity instead of added again, and only a missing time is filled in. An activity you delete in the app stays deleted.
+- **Only runs and walks** are brought in, with distance and time. Other sports are ignored.
+- **When the key expires** (Garmin emails you about a week before), the sync stops and Settings says so. You also get a notification once a day while it is stuck. Make a new key and paste it in; nothing already imported is touched.
+- **Check it first:** Garmin's response fields could not be checked against a real account when this was built, so use Preview on the first connection and compare it with Garmin Connect before importing.
+
+---
+
 ## Notifications
 
 The app can send push notifications to your phone to remind you to log things. Each reminder is sent once a day at its time, and only if that thing is not already logged:

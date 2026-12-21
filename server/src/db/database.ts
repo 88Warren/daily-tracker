@@ -352,6 +352,28 @@ export function initDb(): void {
       PRIMARY KEY (year, service)
     );
   `)
+  // An activity that came from a watch keeps its Garmin id so a later sync never adds it twice
+  try { db.exec(`ALTER TABLE activity_entries ADD COLUMN external_id TEXT`) } catch { /* already exists */ }
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_activity_external_id ON activity_entries(external_id) WHERE external_id IS NOT NULL`)
+  db.exec(`
+    -- The Garmin Connect Personal API key (read-only access to your own Garmin data) and how the last sync went
+    CREATE TABLE IF NOT EXISTS garmin_connection (
+      id                INTEGER PRIMARY KEY CHECK (id = 1),
+      api_key           TEXT NOT NULL,
+      key_expires_on    TEXT,
+      access_token      TEXT,
+      token_expires_at  INTEGER,
+      last_sync_at      TEXT,
+      last_status       TEXT NOT NULL DEFAULT 'new',   -- new | ok | key_invalid | error
+      last_message      TEXT,
+      alerted_on        TEXT,
+      updated_at        TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    -- Garmin activities you deleted in the app, so a sync does not bring them back
+    CREATE TABLE IF NOT EXISTS ignored_activities (
+      external_id TEXT PRIMARY KEY
+    );
+  `)
   db.exec(`
     -- Training programmes: a named list of days, each with exercise slots (days stored as JSON)
     CREATE TABLE IF NOT EXISTS workout_programmes (

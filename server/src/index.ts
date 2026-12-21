@@ -27,6 +27,8 @@ import barcodeRouter from './routes/barcode'
 import { startBackupSchedule } from './utils/backup'
 import notificationsRouter from './routes/notifications'
 import reviewRouter from './routes/review'
+import garminRouter from './routes/garmin'
+import { startGarminSchedule } from './utils/garmin'
 import { startReminderSchedule } from './utils/push'
 
 dotenv.config()
@@ -97,6 +99,7 @@ app.use('/api/meals',       mealsRouter)
 app.use('/api/barcode',     barcodeRouter)
 app.use('/api/notifications', notificationsRouter)
 app.use('/api/review',      reviewRouter)
+app.use('/api/garmin',      garminRouter)
 
 // ── SPA fallback (production) ─────────────────────────────────────────────────
 if (IS_PROD) {
@@ -114,6 +117,7 @@ if (require.main === module) {
   })
   startBackupSchedule()
   startReminderSchedule()
+  startGarminSchedule()
 }
 
 export default app

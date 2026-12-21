@@ -53,12 +53,18 @@ router.post('/', (req: Request, res: Response) => {
 router.delete('/:id', (req: Request, res: Response) => {
   const db = getDb()
   const { id } = req.params
-  const existing = db.prepare('SELECT id FROM activity_entries WHERE id = ?').get(id)
+  const existing = db.prepare('SELECT id, external_id FROM activity_entries WHERE id = ?').get(id) as
+    | { id: number; external_id: string | null }
+    | undefined
   if (!existing) {
     res.status(404).json({ error: 'Activity not found' })
     return
   }
-  db.prepare('DELETE FROM activity_entries WHERE id = ?').run(id)
+  db.transaction(() => {
+    db.prepare('DELETE FROM activity_entries WHERE id = ?').run(id)
+    // An activity synced from the watch stays deleted: remember it so the next sync skips it
+    if (existing.external_id) db.prepare('INSERT OR IGNORE INTO ignored_activities (external_id) VALUES (?)').run(existing.external_id)
+  })()
   res.json({ deleted: true, id: Number(id) })
 })
 

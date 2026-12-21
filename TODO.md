@@ -18,11 +18,9 @@ Last updated: 15 Dec 2026. All data is imported into production via the CSV impo
    - Decide where it goes (e.g. an S3-compatible bucket, Google Drive, Dropbox, or another machine), and how the app authenticates (keep credentials in env vars, never in the repo).
    - Decide how many copies to keep off-server, and whether to encrypt the file before it leaves the VPS since it holds personal health data.
    - Show the last successful upload in Settings > Backup, and test restoring from the off-server copy.
-4. **Link Strava**
-   - Connect the app to your Strava account so runs and walks come in automatically, instead of exporting a file and importing it. Today they are added by hand or by CSV import.
-   - Decide what to bring in: distance, time (which feeds the 5K times chart), and whether Strava weights sessions count as a weights session. Also decide how entries already in the app are matched so nothing is added twice, and whether Strava's more precise numbers replace rounded ones (the CSV import already has a "replace" option for this).
-   - Sign in with Strava's own login (OAuth), like the Google Calendar connection, keeping the keys in environment variables and the chart secrets. Check Strava's API limits and terms for personal use.
-   - Use the same link to fill in the Strava numbers on the Year in review (days active, distance, time, elevation) so they don't have to be typed in.
+4. **Add the Garmin numbers to Year in review**
+   - The Strava numbers on the Year in review are still typed in by hand. Fill days active, distance and time from the synced Garmin runs and walks.
+   - Decide whether to also bring in other Garmin activity types (strength, yoga) and whether the key's expiry should send a reminder notification before it stops working, not just after.
 ## Suggested (agreed, to look at tomorrow)
 
 - **Tests**: add server tests for goal handling once item 1 is decided (`npm test --workspace=server`). The CSV import has tests.

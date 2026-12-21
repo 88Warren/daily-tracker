@@ -5,6 +5,7 @@ import { getYearlyGoals, getWeeklyGoals, updateYearlyTarget, updateWeeklyTarget,
 import type { UntrackedGoal } from '../api/goals'
 import { getSettings, updateSettings } from '../api/settings'
 import { NotificationSettings } from '../components/NotificationSettings'
+import { GarminSettings } from '../components/GarminSettings'
 import { getBackupInfo, runBackupNow } from '../api/backup'
 import type { BackupInfo } from '../api/backup'
 import { getCustomGoals, createCustomGoal, updateCustomGoal } from '../api/customGoals'
@@ -528,6 +529,8 @@ export function Settings() {
 
       {/* ── Notifications ── */}
       <NotificationSettings />
+      {/* ── Garmin ── */}
+      <GarminSettings />
       {/* ── Your data ── */}
       <Card>
         <h2 style={titleStyle}>Your data</h2>
