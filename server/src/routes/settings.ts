@@ -10,7 +10,13 @@ const ALLOWED_KEYS = new Set([
   'pressups_target',
   'alcohol_weekly_target',
   'theme',
+  // Optional trackers: 1 on, 0 off. Not set means on (the original account).
+  'track_food',
+  'track_water',
+  'track_workouts',
 ])
+// Targets that can be removed again (null), because a goal is optional
+const CLEARABLE = new Set(['water_target', 'kcal_target', 'protein_target'])
 
 // GET /api/settings — returns all settings as a flat object
 router.get('/', (_req: Request, res: Response) => {
@@ -38,6 +44,8 @@ router.put('/', (req: Request, res: Response) => {
   const updates = db.transaction((data: Record<string, unknown>) => {
     for (const [key, val] of Object.entries(data)) {
       if (!ALLOWED_KEYS.has(key)) continue
+      if (val === null && CLEARABLE.has(key)) { db.prepare('DELETE FROM app_settings WHERE key = ?').run(key); continue }
+      if (val === null || val === undefined) continue
       upsert.run(key, String(val))
     }
   })

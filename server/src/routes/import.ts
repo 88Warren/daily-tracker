@@ -3,9 +3,10 @@ import { getDb } from '../db/database'
 import { parseParkrunNote } from '../utils/parkrunNote'
 import {
   IMPORT_KINDS, ImportKind, ColumnError, KM_PER_MILE,
-  parseRunningWalking, parseBooks, parseDates, parseDrinks, parseBodyMetrics, parseParkruns, parseWorkoutSets, parseMeals, parseYearReview,
+  parseRunningWalking, parseBooks, parseDates, parseDrinks, parseBodyMetrics, parseParkruns, parseWorkoutSets, parseMeals, parseYearReview, parseCustomGoals,
 } from '../utils/csvImport'
 import { saveExternal } from '../utils/yearReview'
+import { LOGGED_TYPES } from '../utils/customGoals'
 import { saveIngredients } from './meals'
 
 const router = Router()
@@ -252,6 +253,34 @@ function planFor(db: Database, kind: ImportKind, text: string, opts: PlanOptions
           for (const m of fresh) {
             const id = Number(ins.run(m.kind, m.name, m.servings, m.method, m.link).lastInsertRowid)
             saveIngredients(db, id, m.ingredients)
+          }
+        },
+      }
+    }
+    case 'custom_goals': {
+      const { records, warnings: parseWarnings } = parseCustomGoals(text)
+      const warnings = [...parseWarnings]
+      const goals = db.prepare('SELECT id, label, input_type FROM custom_goals').all() as Array<{ id: number; label: string; input_type: string }>
+      // Quit and body weight goals do not keep daily entries, so they cannot take imported rows
+      const byName = new Map(goals.filter((g) => LOGGED_TYPES.includes(g.input_type)).map((g) => [g.label.toLowerCase(), g]))
+      // Names that match none of your goals are reported, not created: add the goal first, then import
+      const unknown = [...new Set(records.filter((r) => !byName.has(r.goal.toLowerCase())).map((r) => r.goal))]
+      if (unknown.length) {
+        const shown = unknown.slice(0, 10).join(', ') + (unknown.length > 10 ? ` and ${unknown.length - 10} more` : '')
+        warnings.push(`Rows skipped for goals that do not exist yet (or that are Quit or Body weight goals): ${shown}. Add the goal in Settings, then import again.`)
+      }
+      const known = records.filter((r) => byName.has(r.goal.toLowerCase()))
+      const have = db.prepare('SELECT 1 FROM custom_goal_logs WHERE goal_id = ? AND date = ?')
+      const fresh = known.filter((r) => !have.get(byName.get(r.goal.toLowerCase())!.id, r.date))
+      return {
+        counts: { entries: fresh.length, goals: new Set(fresh.map((r) => r.goal.toLowerCase())).size, already_in_app: known.length - fresh.length },
+        dates: fresh.map((r) => r.date),
+        warnings,
+        write: () => {
+          const ins = db.prepare('INSERT OR IGNORE INTO custom_goal_logs (goal_id, date, value) VALUES (?, ?, ?)')
+          for (const r of fresh) {
+            const g = byName.get(r.goal.toLowerCase())!
+            ins.run(g.id, r.date, g.input_type === 'toggle' ? (r.value > 0 ? 1 : 0) : r.value)
           }
         },
       }

@@ -1,52 +1,30 @@
 import { Router, Request, Response } from 'express'
 import { getDb } from '../db/database'
+import { GoalRow, INPUT_TYPES, DAILY_ONLY_TYPES, isoLocal, parseDate, weekBounds, withProgress, daysBetween } from '../utils/customGoals'
 
 const router = Router()
 
-const PERIODS    = ['day', 'week', 'year']
-const INPUTS     = ['counter', 'toggle', 'value']
+const PERIODS    = ['day', 'week', 'month', 'year']
+const INPUTS: readonly string[] = INPUT_TYPES
 const DIRECTIONS = ['above', 'below']
 const DISPLAYS   = ['ring', 'bar', 'number']
 const QUARTERS   = ['q1', 'q2', 'q3', 'q4']
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
 
-interface GoalRow {
-  id: number
-  period: 'day' | 'week' | 'year'
-  label: string
-  unit: string
-  target: number
-  input_type: string
-  step: number
-  direction: string
-  display: string
-  rollup: number
-  fed_by_id: number | null
-  q1: number | null
-  q2: number | null
-  q3: number | null
-  q4: number | null
-  sort_order: number
-}
-
-// ── Date helpers (local time, so dates never shift across midnight/UTC) ──────
-
-const pad = (n: number) => String(n).padStart(2, '0')
-const isoLocal = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-
-function parseDate(s?: unknown): Date {
-  if (typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s)) {
-    const [y, m, d] = s.split('-').map(Number)
-    return new Date(y, m - 1, d)
+/**
+ * remind_days depends on the goal's period. Daily and weekly goals take weekdays (0 Sunday to 6 Saturday,
+ * comma separated, none meaning every day for a daily goal). Monthly and yearly goals take one day of the month, 1 to 28.
+ */
+function checkReminderDays(period: string, days: unknown): string | null {
+  if (days === null || days === undefined || days === '') return null
+  if (typeof days !== 'string') return 'remind_days must be text'
+  const parts = days.split(',')
+  if (period === 'month' || period === 'year') {
+    const n = Number(days)
+    return parts.length === 1 && Number.isInteger(n) && n >= 1 && n <= 28 ? null : 'remind_days must be a day of the month from 1 to 28'
   }
-  const n = new Date()
-  return new Date(n.getFullYear(), n.getMonth(), n.getDate())
-}
-
-function weekBounds(d: Date) {
-  const diff = d.getDay() === 0 ? -6 : 1 - d.getDay()
-  const mon = new Date(d.getFullYear(), d.getMonth(), d.getDate() + diff)
-  const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6)
-  return { start: isoLocal(mon), end: isoLocal(sun) }
+  const ok = parts.every((p) => /^[0-6]$/.test(p)) && new Set(parts).size === parts.length
+  return ok ? null : 'remind_days must be weekdays from 0 (Sunday) to 6 (Saturday), separated by commas'
 }
 
 // ── Validation ───────────────────────────────────────────────────────────────
@@ -89,6 +67,22 @@ function validate(body: Record<string, unknown>, partial: boolean): { error?: st
     fields.display = body.display as string
   }
   if ('rollup' in body) fields.rollup = body.rollup ? 1 : 0
+  if ('quit_since' in body) {
+    if (typeof body.quit_since !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.quit_since)) return fail('quit_since must be a date like 2026-01-31')
+    fields.quit_since = body.quit_since
+  }
+  if ('start_value' in body) {
+    if (body.start_value !== null && !isNum(body.start_value)) return fail('start_value must be a number or null')
+    fields.start_value = body.start_value as number | null
+  }
+  if ('remind_time' in body) {
+    if (body.remind_time !== null && !(typeof body.remind_time === 'string' && HHMM.test(body.remind_time))) return fail('remind_time must be a time like 18:30, or null')
+    fields.remind_time = body.remind_time as string | null
+  }
+  if ('remind_days' in body) {
+    if (body.remind_days !== null && typeof body.remind_days !== 'string') return fail('remind_days must be text or null')
+    fields.remind_days = body.remind_days as string | null
+  }
   if ('stopped_year' in body) {
     const y = body.stopped_year
     if (y !== null && !(typeof y === 'number' && Number.isInteger(y) && y >= 2000 && y <= 2100)) {
@@ -104,46 +98,6 @@ function validate(body: Record<string, unknown>, partial: boolean): { error?: st
     }
   }
   return { fields }
-}
-
-// ── Computed progress ────────────────────────────────────────────────────────
-
-function withProgress(g: GoalRow, date: Date) {
-  const db = getDb()
-  const sum = (goalId: number, start: string, end: string) =>
-    (db.prepare('SELECT COALESCE(SUM(value), 0) AS t FROM custom_goal_logs WHERE goal_id = ? AND date >= ? AND date <= ?')
-      .get(goalId, start, end) as { t: number }).t
-
-  const day = isoLocal(date)
-  const week = weekBounds(date)
-  const y = date.getFullYear()
-  const month = `${y}-${pad(date.getMonth() + 1)}`
-
-  const out: Record<string, unknown> = {
-    ...g,
-    rollup: !!g.rollup,
-    today_value: sum(g.id, day, day),
-  }
-
-  if (g.period === 'day') {
-    out.current = out.today_value
-    out.week_total = sum(g.id, week.start, week.end)
-    out.week_target = g.target * 7
-  } else if (g.period === 'week') {
-    out.current = sum(g.id, week.start, week.end)
-  } else {
-    const feeder = g.fed_by_id
-      ? (db.prepare('SELECT id, label FROM custom_goals WHERE id = ?').get(g.fed_by_id) as { id: number; label: string } | undefined)
-      : undefined
-    const yearStart = `${y}-01-01`
-    const yearEnd = `${y}-12-31`
-    const monthStart = `${month}-01`
-    const monthEnd = `${month}-31`
-    out.current = sum(g.id, yearStart, yearEnd) + (feeder ? sum(feeder.id, yearStart, yearEnd) : 0)
-    out.month_total = sum(g.id, monthStart, monthEnd) + (feeder ? sum(feeder.id, monthStart, monthEnd) : 0)
-    out.fed_by_label = feeder?.label ?? null
-  }
-  return out
 }
 
 function parseId(req: Request): number | null {
@@ -167,14 +121,43 @@ router.get('/', (req: Request, res: Response) => {
   })
 })
 
+// GET /api/custom-goals/history?start=YYYY-MM-DD&end=YYYY-MM-DD
+// What was logged for each daily, weekly and monthly goal in the range, for the History page.
+// Yearly goals are shown on the History page's goals card instead.
+router.get('/history', (req: Request, res: Response) => {
+  const { start, end } = req.query as { start?: string; end?: string }
+  const iso = /^\d{4}-\d{2}-\d{2}$/
+  if (!start || !end || !iso.test(start) || !iso.test(end)) {
+    res.status(400).json({ error: 'start and end (YYYY-MM-DD) are required' })
+    return
+  }
+  const db = getDb()
+  const goals = db.prepare("SELECT * FROM custom_goals WHERE period IN ('day','week','month') AND input_type NOT IN ('quit','weight') AND fed_by_id IS NULL ORDER BY sort_order, id").all() as GoalRow[]
+  const points = db.prepare('SELECT date, value FROM custom_goal_logs WHERE goal_id = ? AND date >= ? AND date <= ? AND value <> 0 ORDER BY date')
+  res.json({
+    goals: goals.map((g) => {
+      const p = points.all(g.id, start, end) as Array<{ date: string; value: number }>
+      return {
+        id: g.id, period: g.period, label: g.label, unit: g.unit, input_type: g.input_type, target: g.target, direction: g.direction,
+        total: p.reduce((n, x) => n + x.value, 0),
+        days_logged: p.length,
+        points: p,
+      }
+    }),
+  })
+})
 // Checks fed_by_id is allowed: only yearly goals, sourced from a day/week goal.
+const PERIOD_RANK: Record<string, number> = { day: 0, week: 1, month: 2, year: 3 }
+// A goal can be filled in by the logs of a goal with a shorter period: a weekly goal by a daily one,
+// a monthly goal by a weekly or daily one, a yearly goal by any of them.
 function checkFeeder(period: string, fedBy: unknown): string | null {
   if (fedBy === null || fedBy === undefined) return null
-  if (period !== 'year') return 'Only yearly goals can be fed by another goal'
+  if (period === 'day') return 'A daily goal cannot be filled in by another goal'
   if (!Number.isInteger(fedBy)) return 'fed_by_id must be a goal id'
-  const src = getDb().prepare('SELECT period FROM custom_goals WHERE id = ?').get(fedBy as number) as { period: string } | undefined
+  const src = getDb().prepare('SELECT period, input_type FROM custom_goals WHERE id = ?').get(fedBy as number) as { period: string; input_type: string } | undefined
   if (!src) return 'fed_by_id does not match a goal'
-  if (src.period === 'year') return 'A yearly goal can only be fed by a daily or weekly goal'
+  if (PERIOD_RANK[src.period] >= PERIOD_RANK[period]) return `A ${period}ly goal can only be fed by a goal with a shorter period`.replace('dayly', 'daily')
+  if (!['counter', 'toggle', 'value'].includes(src.input_type)) return 'Only goals that add up amounts can fill in another goal'
   return null
 }
 
@@ -182,12 +165,28 @@ function checkFeeder(period: string, fedBy: unknown): string | null {
 router.post('/', (req: Request, res: Response) => {
   const db = getDb()
   const body = (req.body ?? {}) as Record<string, unknown>
+  // Quit, mood and body weight goals live on the Today page: one a day, never rolled up into a week
+  const special = DAILY_ONLY_TYPES.includes(body.input_type as string)
+  if (special) {
+    body.period = 'day'
+    body.rollup = false
+    if (body.input_type === 'mood' && !('target' in body)) body.target = 1
+    if (body.input_type === 'quit' && !('quit_since' in body)) body.quit_since = isoLocal(new Date())
+  }
   if (!PERIODS.includes(body.period as string)) {
-    res.status(400).json({ error: 'period must be day, week or year' })
+    res.status(400).json({ error: 'period must be day, week, month or year' })
     return
   }
   const { error, fields } = validate(body, false)
   if (error) { res.status(400).json({ error }); return }
+  const reminderError = checkReminderDays(body.period as string, fields.remind_days)
+  if (reminderError) { res.status(400).json({ error: reminderError }); return }
+  if (fields.remind_days && !fields.remind_time) { res.status(400).json({ error: 'remind_days needs a remind_time' }); return }
+  if (body.input_type === 'weight' && !('start_value' in body)) {
+    // Start from the latest weight logged, so progress is measured from where the goal began
+    const latest = db.prepare('SELECT weight_kg FROM body_metrics WHERE weight_kg IS NOT NULL ORDER BY date DESC LIMIT 1').get() as { weight_kg: number } | undefined
+    fields.start_value = latest?.weight_kg ?? null
+  }
   const feederError = checkFeeder(body.period as string, body.fed_by_id)
   if (feederError) { res.status(400).json({ error: feederError }); return }
   if (body.fed_by_id) fields.fed_by_id = body.fed_by_id as number
@@ -212,6 +211,19 @@ router.put('/:id', (req: Request, res: Response) => {
   const body = (req.body ?? {}) as Record<string, unknown>
   const { error, fields } = validate(body, true)
   if (error) { res.status(400).json({ error }); return }
+  if ('remind_days' in fields || 'remind_time' in fields) {
+    const days = 'remind_days' in fields ? fields.remind_days : existing.remind_days
+    const time = 'remind_time' in fields ? fields.remind_time : existing.remind_time
+    const reminderError = checkReminderDays(existing.period, days)
+    if (reminderError) { res.status(400).json({ error: reminderError }); return }
+    if (days && !time) { res.status(400).json({ error: 'remind_days needs a remind_time' }); return }
+  }
+  // Counter, yes/no and amount goals can swap between each other. Quit, mood and body weight goals keep their type.
+  if ('input_type' in fields && fields.input_type !== existing.input_type
+      && (DAILY_ONLY_TYPES.includes(existing.input_type) || DAILY_ONLY_TYPES.includes(fields.input_type as string))) {
+    res.status(400).json({ error: 'Quit, mood and body weight goals cannot change how they are logged. Add a new goal instead.' })
+    return
+  }
   if ('fed_by_id' in body) {
     const feederError = checkFeeder(existing.period, body.fed_by_id)
     if (feederError) { res.status(400).json({ error: feederError }); return }
@@ -243,6 +255,10 @@ router.post('/:id/log', (req: Request, res: Response) => {
   if (!id || !goal) { res.status(404).json({ error: 'Goal not found' }); return }
 
   const body = (req.body ?? {}) as Record<string, unknown>
+  if (goal.input_type === 'quit' || goal.input_type === 'weight') {
+    res.status(400).json({ error: goal.input_type === 'quit' ? 'Use reset to start a quit goal again' : 'Log body weight with the body metrics' })
+    return
+  }
   const date = isoLocal(parseDate(body.date))
   const existing = db.prepare('SELECT value FROM custom_goal_logs WHERE goal_id = ? AND date = ?').get(id, date) as { value: number } | undefined
 
@@ -252,6 +268,10 @@ router.post('/:id/log', (req: Request, res: Response) => {
   else { res.status(400).json({ error: 'value or delta (number) is required' }); return }
 
   value = Math.max(0, Math.round(value * 1000) / 1000)
+  if (goal.input_type === 'mood' && !(value === 0 || (Number.isInteger(value) && value <= 5))) {
+    res.status(400).json({ error: 'A mood is a whole number from 1 to 5 (0 clears it)' })
+    return
+  }
   if (goal.input_type === 'toggle') value = value > 0 ? 1 : 0
 
   db.prepare(`
@@ -261,4 +281,17 @@ router.post('/:id/log', (req: Request, res: Response) => {
   res.json({ goal_id: id, date, value })
 })
 
+// POST /api/custom-goals/:id/reset  — a quit goal starts again today (or on body.date). The longest run is kept.
+router.post('/:id/reset', (req: Request, res: Response) => {
+  const db = getDb()
+  const id = parseId(req)
+  const goal = id ? (db.prepare('SELECT * FROM custom_goals WHERE id = ?').get(id) as GoalRow | undefined) : undefined
+  if (!id || !goal) { res.status(404).json({ error: 'Goal not found' }); return }
+  if (goal.input_type !== 'quit') { res.status(400).json({ error: 'Only quit goals can be reset' }); return }
+  const today = isoLocal(new Date())
+  const since = typeof req.body?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.date) && req.body.date <= today ? req.body.date : today
+  const run = goal.quit_since ? Math.max(0, daysBetween(goal.quit_since, today)) : 0
+  db.prepare('UPDATE custom_goals SET quit_since = ?, best_days = ? WHERE id = ?').run(since, Math.max(goal.best_days ?? 0, run), id)
+  res.json(withProgress(db.prepare('SELECT * FROM custom_goals WHERE id = ?').get(id) as GoalRow, parseDate(today)))
+})
 export default router

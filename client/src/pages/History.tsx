@@ -15,7 +15,9 @@ import { getTrends } from '../api/trends'
 import { getYearlyGoals, getParkruns } from '../api/goals'
 import { getWorkoutDays } from '../api/workouts'
 import { getBooks } from '../api/books'
-import { getCustomGoals } from '../api/customGoals'
+import { getCustomGoals, getCustomGoalHistory } from '../api/customGoals'
+import type { CustomGoalHistory } from '../api/customGoals'
+import { useAuth } from '../components/AuthContext'
 import type { TrendsResponse, TrendPoint, LiftPoint, YearlyGoal, WorkoutDay, WorkoutSet, ParkrunEntry, Book } from '../types'
 
 type RangeMode = 'month' | 'quarter' | 'year'
@@ -67,6 +69,10 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
   const [error, setError]     = useState(false)
   const [liftEx, setLiftEx]   = useState('')
   const [pastOpen, setPastOpen] = useState(false)
+  const [myGoals, setMyGoals] = useState<CustomGoalHistory[]>([])
+  // The original account sees every chart. A new account only sees what it has data for, plus its own goals.
+  const { user } = useAuth()
+  const isNew = !!user && !user.isOwner
 
   const { start, end, label } = getRangeBounds(mode, ref)
   const isAtPresent = mode === 'month'
@@ -79,13 +85,15 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
     setLoading(true)
     setError(false)
     try {
-      const [trends, goals, wDays, pRuns, bookList] = await Promise.all([
+      const [trends, goals, wDays, pRuns, bookList, mine] = await Promise.all([
         getTrends(start, end),
         getYearlyGoals(ref.getFullYear(), { start, end }),
         getWorkoutDays(start, end).catch(() => ({ days: [] as WorkoutDay[] })),
         getParkruns({ start, end }).catch(() => ({ parkruns: [] as ParkrunEntry[] })),
         getBooks().catch(() => ({ books: [] as Book[] })),
+        isNew && !fixedMode ? getCustomGoalHistory(start, end).catch(() => [] as CustomGoalHistory[]) : Promise.resolve([] as CustomGoalHistory[]),
       ])
+      setMyGoals(mine)
       setData(trends)
       setWorkoutDays(wDays.days)
       setParkruns(pRuns.parkruns)
@@ -106,7 +114,7 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
     } finally {
       setLoading(false)
     }
-  }, [start, end])  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [start, end, isNew, fixedMode])  // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { load() }, [load])
 
@@ -164,6 +172,10 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
       .filter((p) => p.exercise === liftEx)
       .reduce<LiftPoint | null>((best, p) => (!best || p.value > best.value ? p : best), null) ?? null
 
+  // New accounts: leave out a chart until the account has data for it
+  const show = (k: keyof NonNullable<TrendsResponse['has']>) => !isNew || !data?.has || data.has[k]
+  const anything = !isNew || myGoals.length > 0 || yearly.length > 0 || parkruns.length > 0 || books.length > 0
+    || (!!data?.has && Object.values(data.has).some(Boolean))
   return (
     <main style={layoutStyle}>
       {header}
@@ -262,103 +274,150 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
           </div>
           )}
 
+          {/* ── Your own daily and weekly goals (new accounts) ── */}
+          {myGoals.map((g) => (
+            <Card key={g.id}>
+              <PanelHeader title={g.label} />
+              {g.input_type === 'mood' ? (
+                <LineChartPanel
+                  points={g.points.map((p) => ({ date: fmtDate(p.date), value: p.value }))}
+                  unit="/ 5"
+                  color="var(--color-accent)"
+                  emptyMsg="No moods logged in this period."
+                />
+              ) : (
+                <BarChartPanel
+                  buckets={bucketPoints(g.points)}
+                  color={g.direction === 'below' ? 'var(--color-warning)' : 'var(--color-accent)'}
+                  emptyMsg={`Nothing logged for ${g.label.toLowerCase()} in this period.`}
+                />
+              )}
+              <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', marginTop: 6 }}>
+                {g.input_type === 'mood'
+                  ? (g.days_logged ? `Average ${Math.round((g.total / g.days_logged) * 10) / 10} out of 5 over ${g.days_logged} ${g.days_logged === 1 ? 'day' : 'days'}` : '')
+                  : g.input_type === 'toggle'
+                    ? `${g.days_logged} ${g.days_logged === 1 ? 'day' : 'days'} done`
+                    : `${Math.round(g.total * 10) / 10}${g.unit ? ` ${g.unit}` : ''} in total, ${g.days_logged} ${g.days_logged === 1 ? 'day' : 'days'} logged`}
+              </p>
+            </Card>
+          ))}
+          {isNew && !anything && (
+            <Card>
+              <PanelHeader title="Nothing here yet" />
+              <EmptyMsg msg={fixedMode ? 'Add a yearly goal in Settings and it will show up here.' : 'Add a goal in Settings, or add past data above, and your history will build up here.'} />
+            </Card>
+          )}
           {/* ── Saved workouts ── */}
-          <Card>
-            <PanelHeader title="Workouts" />
-            {workoutDays.length === 0 ? (
-              <EmptyMsg msg="No saved workouts in this period." />
-            ) : (
-              <div style={{ maxHeight: 360, overflowY: 'auto' }}>
-                {workoutDays.map((d) => (
-                  <WorkoutDayRow key={d.date} day={d} />
-                ))}
-              </div>
-            )}
-          </Card>
+          {show('workouts') && (
+            <Card>
+              <PanelHeader title="Workouts" />
+              {workoutDays.length === 0 ? (
+                <EmptyMsg msg="No saved workouts in this period." />
+              ) : (
+                <div style={{ maxHeight: 360, overflowY: 'auto' }}>
+                  {workoutDays.map((d) => (
+                    <WorkoutDayRow key={d.date} day={d} />
+                  ))}
+                </div>
+              )}
+            </Card>
+          )}
 
           {/* ── Weight ── */}
-          <Card>
-            <PanelHeader title="Weight" />
-            <LineChartPanel
-              points={data.weight_points.map((p) => ({ ...p, date: fmtDate(p.date) }))}
-              unit="kg"
-              color="var(--color-accent)"
-              emptyMsg="No weight entries in this period."
-            />
-          </Card>
+          {show('weight') && (
+            <Card>
+              <PanelHeader title="Weight" />
+              <LineChartPanel
+                points={data.weight_points.map((p) => ({ ...p, date: fmtDate(p.date) }))}
+                unit="kg"
+                color="var(--color-accent)"
+                emptyMsg="No weight entries in this period."
+              />
+            </Card>
+          )}
 
           {/* ── Body fat ── */}
-          <Card>
-            <PanelHeader title="Body fat" />
-            <LineChartPanel
-              points={data.body_fat_points.map((p) => ({ ...p, date: fmtDate(p.date) }))}
-              unit="%"
-              color="#f59e0b"
-              emptyMsg="No body fat entries in this period."
-            />
-          </Card>
+          {show('body_fat') && (
+            <Card>
+              <PanelHeader title="Body fat" />
+              <LineChartPanel
+                points={data.body_fat_points.map((p) => ({ ...p, date: fmtDate(p.date) }))}
+                unit="%"
+                color="#f59e0b"
+                emptyMsg="No body fat entries in this period."
+              />
+            </Card>
+          )}
 
           {/* ── Lifts ── */}
-          <Card>
-            <PanelHeader title="Lifts" />
-            {data.lift_exercises.length === 0 ? (
-              <EmptyMsg msg="Log some sets to see lift progress." />
-            ) : (
-              <>
-                <select
-                  value={liftEx}
-                  onChange={(e) => setLiftEx(e.target.value)}
-                  style={selectStyle}
-                >
-                  {data.lift_exercises.map((ex) => (
-                    <option key={ex} value={ex}>{ex}</option>
-                  ))}
-                </select>
-                <div style={{ marginTop: 10 }}>
-                  <LineChartPanel
-                    points={liftPoints}
-                    unit="kg"
-                    color="var(--color-accent)"
-                    emptyMsg="No sets logged for this exercise in this period."
-                  />
-                </div>
-                {bestLift && (
-                  <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', marginTop: 6 }}>
-                    Heaviest: {bestLift.value} kg × {bestLift.reps} on {format(new Date(bestLift.date + 'T12:00'), 'd MMM yyyy')}
-                  </p>
-                )}
-              </>
-            )}
-          </Card>
+          {show('lifts') && (
+            <Card>
+              <PanelHeader title="Lifts" />
+              {data.lift_exercises.length === 0 ? (
+                <EmptyMsg msg="Log some sets to see lift progress." />
+              ) : (
+                <>
+                  <select
+                    value={liftEx}
+                    onChange={(e) => setLiftEx(e.target.value)}
+                    style={selectStyle}
+                  >
+                    {data.lift_exercises.map((ex) => (
+                      <option key={ex} value={ex}>{ex}</option>
+                    ))}
+                  </select>
+                  <div style={{ marginTop: 10 }}>
+                    <LineChartPanel
+                      points={liftPoints}
+                      unit="kg"
+                      color="var(--color-accent)"
+                      emptyMsg="No sets logged for this exercise in this period."
+                    />
+                  </div>
+                  {bestLift && (
+                    <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', marginTop: 6 }}>
+                      Heaviest: {bestLift.value} kg × {bestLift.reps} on {format(new Date(bestLift.date + 'T12:00'), 'd MMM yyyy')}
+                    </p>
+                  )}
+                </>
+              )}
+            </Card>
+          )}
 
           {/* ── Alcohol ── */}
-          <Card>
-            <PanelHeader title="Alcohol units" />
-            <BarChartPanel
-              buckets={bucketPoints(data.alcohol_daily)}
-              color="var(--color-warning)"
-              emptyMsg="No drinks logged in this period."
-            />
-            <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', marginTop: 6 }}>
-              {data.summary.total_units.toFixed(1)} units, {data.summary.drink_free_days} drink-free {data.summary.drink_free_days === 1 ? 'day' : 'days'}
-            </p>
-          </Card>
+          {show('alcohol') && (
+            <Card>
+              <PanelHeader title="Alcohol units" />
+              <BarChartPanel
+                buckets={bucketPoints(data.alcohol_daily)}
+                color="var(--color-warning)"
+                emptyMsg="No drinks logged in this period."
+              />
+              <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', marginTop: 6 }}>
+                {data.summary.total_units.toFixed(1)} units, {data.summary.drink_free_days} drink-free {data.summary.drink_free_days === 1 ? 'day' : 'days'}
+              </p>
+            </Card>
+          )}
 
           {/* ── Distance ── */}
-          <Card>
-            <PanelHeader title="Distance walked or run (miles)" />
-            <BarChartPanel
-              buckets={bucketPoints(data.distance_daily.map((p) => ({ ...p, value: p.value / KM_PER_MILE })))}
-              color="var(--color-accent)"
-              emptyMsg="No activities logged in this period."
-            />
-          </Card>
+          {show('distance') && (
+            <Card>
+              <PanelHeader title="Distance walked or run (miles)" />
+              <BarChartPanel
+                buckets={bucketPoints(data.distance_daily.map((p) => ({ ...p, value: p.value / KM_PER_MILE })))}
+                color="var(--color-accent)"
+                emptyMsg="No activities logged in this period."
+              />
+            </Card>
+          )}
 
           {/* ── 5K times ── */}
-          <Card>
-            <PanelHeader title="5K run times" />
-            <FiveKPanel points={(data.run_5k_points ?? []).map((p) => ({ ...p, label: fmtDate(p.date) }))} />
-          </Card>
+          {show('five_k') && (
+            <Card>
+              <PanelHeader title="5K run times" />
+              <FiveKPanel points={(data.run_5k_points ?? []).map((p) => ({ ...p, label: fmtDate(p.date) }))} />
+            </Card>
+          )}
           {/* ── Parkruns in the period being viewed ── */}
           {parkruns.length > 0 && <ParkrunCard title={`Parkruns, ${label}`} runs={parkruns} />}
           {/* ── Books and audiobooks finished in the period ── */}

@@ -27,13 +27,13 @@ describe('custom goals: create and validate', () => {
   })
 
   it('rejects bad input', async () => {
-    expect((await request(app).post('/api/custom-goals').send({ period: 'month', label: 'x', target: 1 })).status).toBe(400)
+    expect((await request(app).post('/api/custom-goals').send({ period: 'decade', label: 'x', target: 1 })).status).toBe(400)
     expect((await request(app).post('/api/custom-goals').send({ period: 'day', label: '', target: 1 })).status).toBe(400)
     expect((await request(app).post('/api/custom-goals').send({ period: 'day', label: 'x', target: 0 })).status).toBe(400)
     expect((await request(app).post('/api/custom-goals').send({ period: 'day', label: 'x', target: 1, display: 'pie' })).status).toBe(400)
   })
 
-  it('only allows yearly goals to be fed, and only by a daily/weekly goal', async () => {
+  it('only lets a goal be fed by one with a shorter period', async () => {
     const daily = await createGoal({ period: 'day', label: 'Read', target: 1 })
     const yearly = await createGoal({ period: 'year', label: 'Pages', target: 100 })
     const bad = await request(app).post('/api/custom-goals').send({ period: 'day', label: 'x', target: 1, fed_by_id: daily.id })

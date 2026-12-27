@@ -318,8 +318,9 @@ export interface BooksResponse {
 
 // ── Custom goals ──────────────────────────────────────────────────────────────
 
-export type GoalPeriod = 'day' | 'week' | 'year'
-export type GoalInputType = 'counter' | 'toggle' | 'value'
+export type GoalPeriod = 'day' | 'week' | 'month' | 'year'
+/** counter, toggle and value add up amounts. quit counts days since stopping, mood is 1 to 5, weight follows body weight. */
+export type GoalInputType = 'counter' | 'toggle' | 'value' | 'quit' | 'mood' | 'weight'
 export type GoalDisplay = 'ring' | 'bar' | 'number'
 export type GoalDirection = 'above' | 'below'
 
@@ -346,6 +347,16 @@ export interface CustomGoal {
   today_value: number
   /** Day: today. Week: this week's total. Year: this year's total (including any feeder goal). */
   current: number
+  /** Quit goals: the day the habit was stopped, days since, and the longest run. */
+  quit_since?: string | null
+  quit_days?: number
+  best_days?: number
+  /** Body weight goals: the weight when the goal began and the latest weight logged. */
+  start_value?: number | null
+  latest_weight?: number | null
+  /** Reminder time (18:30) and days: weekdays 0 to 6 for daily and weekly goals, a day of the month for the rest. */
+  remind_time?: string | null
+  remind_days?: string | null
   /** Day goals only. */
   week_total?: number
   week_target?: number
@@ -355,6 +366,9 @@ export interface CustomGoal {
 }
 
 export interface CustomGoalInput {
+  quit_since?: string
+  remind_time?: string | null
+  remind_days?: string | null
   period?: GoalPeriod
   label?: string
   unit?: string
@@ -384,10 +398,15 @@ export interface CustomGoalsResponse {
 export interface AppSettings {
   kcal_target: number
   protein_target: number
-  water_target: number
+  /** Optional: a new account has no water goal until one is set */
+  water_target?: number
   pressups_target: number
   alcohol_weekly_target: number
   theme: 'light' | 'dark'
+  /** Optional trackers, 1 on or 0 off. Not set means on. */
+  track_food?: number
+  track_water?: number
+  track_workouts?: number
 }
 
 export interface AppSettingsResponse {
@@ -425,6 +444,8 @@ export interface TrendsResponse {
   lift_points: LiftPoint[]
   /** Timed runs of 4.8 to 5.3 km; value is the time in minutes scaled to exactly 5 km */
   run_5k_points: Array<{ date: string; km: number; minutes: number; value: number }>
+  /** What the account has ever logged, so charts with no data at all can be left out */
+  has?: { workouts: boolean; weight: boolean; body_fat: boolean; lifts: boolean; alcohol: boolean; distance: boolean; five_k: boolean }
 }
 
 // ── API response shapes ───────────────────────────────────────────────────────

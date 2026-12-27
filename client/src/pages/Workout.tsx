@@ -1,5 +1,6 @@
 import React from 'react'
 import { WorkoutBuilder } from '../components/WorkoutBuilder'
+import { useTrackers, TrackerOff } from '../components/TrackersContext'
 
 const layoutStyle: React.CSSProperties = {
   width: '100%',
@@ -13,6 +14,8 @@ const layoutStyle: React.CSSProperties = {
 }
 
 export function Workout() {
+  const { workouts } = useTrackers()
+  if (!workouts) return <TrackerOff name="Workout" />
   return (
     <main style={layoutStyle}>
       <WorkoutBuilder />

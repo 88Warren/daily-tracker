@@ -10,6 +10,8 @@ interface LayoutValue {
   hidden: Set<string>
   setOrder: (page: LayoutPage, order: string[]) => Promise<void>
   setHidden: (ids: string[]) => Promise<void>
+  /** Fetch the saved layout again, after the server changed it (a built-in tracker was added or removed). */
+  reload: () => Promise<void>
 }
 
 const EMPTY_ORDERS: Record<LayoutPage, string[]> = { today: [], week: [], month: [], year: [] }
@@ -54,8 +56,8 @@ export function LayoutProvider({ children }: { children: ReactNode }) {
   const hidden = useMemo(() => new Set(hiddenList), [hiddenList])
 
   const value = useMemo(
-    () => ({ ready, orders, hidden, setOrder, setHidden }),
-    [ready, orders, hidden, setOrder, setHidden],
+    () => ({ ready, orders, hidden, setOrder, setHidden, reload: load }),
+    [ready, orders, hidden, setOrder, setHidden, load],
   )
 
   return <LayoutContext.Provider value={value}>{children}</LayoutContext.Provider>

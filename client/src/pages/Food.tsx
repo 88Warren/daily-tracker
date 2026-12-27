@@ -8,6 +8,7 @@ import { btnGold, btnGoldOutline, cardTitle } from '../styles/buttons'
 import { RING_SIZE } from '../components/ProgressRing'
 import { MealsPanel } from '../components/MealsPanel'
 import { CounterCard, WATER, useDailyHabits } from '../components/DailyHabits'
+import { useTrackers, TrackerOff } from '../components/TrackersContext'
 import { BarcodeScan } from '../components/BarcodeScan'
 import type { ScanResult } from '../components/BarcodeScan'
 import { saveProduct } from '../api/barcode'
@@ -45,6 +46,7 @@ const TABS: Array<{ key: FoodTab; label: string }> = [
 ]
 
 export function Food() {
+  const trackers = useTrackers()
   const [tab, setTab] = useState<FoodTab>('today')
   const today = format(new Date(), 'yyyy-MM-dd')
   // Water is part of the day's food log: it sits with the food and is locked when the day is saved
@@ -109,6 +111,27 @@ const [loading, setLoading] = useState(true)
     }
   }
 
+  if (!trackers.food && !trackers.water) return <TrackerOff name="Food and water" />
+  // Water on its own: no food log, meals or recipes
+  if (!trackers.food) {
+    return (
+      <main style={layoutStyle}>
+        <div style={gridStyle}>
+          {habits.error ? (
+            <p style={mutedStyle}>Water could not be loaded. Check the server and refresh.</p>
+          ) : (
+            <CounterCard
+              def={WATER}
+              target={habits.targets[WATER.key]}
+              value={habits.valueOf(WATER.key)}
+              isPending={habits.pendingKeys.has(WATER.key) || habits.loading}
+              onChange={(step) => habits.changeCounter(WATER.key, step)}
+            />
+          )}
+        </div>
+      </main>
+    )
+  }
   return (
     <main style={layoutStyle}>
       <div role="tablist" aria-label="Food" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
@@ -168,10 +191,10 @@ const [loading, setLoading] = useState(true)
           </p>
         )}
         <div style={gridStyle}>
-          {!habits.error && (
+          {trackers.water && !habits.error && (
             <CounterCard
               def={WATER}
-              target={habits.targets[WATER.key] ?? WATER.defaultTarget}
+              target={habits.targets[WATER.key]}
               value={habits.valueOf(WATER.key)}
               isPending={habits.pendingKeys.has(WATER.key) || habits.loading}
               locked={confirmed}

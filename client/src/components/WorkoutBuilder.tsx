@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { differenceInCalendarDays, format, parseISO } from 'date-fns'
 import { Card } from './Card'
 import { Modal } from './Modal'
+import { useAuth } from './AuthContext'
 import type { BestSet } from '../api/workouts'
 import {
   getWorkouts,
@@ -166,6 +167,9 @@ interface WorkoutBuilderProps {
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
+  // The built-in plan and exercise list belong to the original account. A new account starts with neither.
+  const { user } = useAuth()
+  const builtins = !user || user.isOwner
   const today = date || format(new Date(), 'yyyy-MM-dd')
 
   // Programmes (server-stored). The active one drives the day chips and slots.
@@ -183,6 +187,7 @@ export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
 
   const programme = programmes.find((p) => p.active) ?? programmes[0]
   const days: ProgrammeDay[] = programme?.days ?? []
+  const noProgramme = !progLoading && programmes.length === 0
   const di = Math.min(dayIndex, Math.max(days.length - 1, 0))
   const baseSlots = days[di]?.exercises ?? []
   const slots = Array.from({ length: Math.max(SLOT_COUNT, baseSlots.length) }, (_, i) => baseSlots[i] ?? '')
@@ -292,10 +297,10 @@ const [editBusy, setEditBusy] = useState(false)
     usedEx.forEach((e) => {
       m[e.name] = { sets: 3, reps: e.last_reps && e.last_reps > 0 ? e.last_reps : 10, kg: e.last_kg, note: '', unit: 'reps' }
     })
-    Object.assign(m, META)
+    if (builtins) Object.assign(m, META)
     customEx.forEach((e) => { m[e.name] = { sets: e.sets, reps: e.reps, kg: e.kg, note: '', unit: e.unit ?? 'reps' } })
     return m
-  }, [customEx, usedEx])
+  }, [customEx, usedEx, builtins])
 
   const unitOf = (name: string): ExerciseUnit => meta[name]?.unit ?? 'reps'
   const countLabel = (name: string, n: number) => (unitOf(name) === 'seconds' ? `${n} s` : String(n))
@@ -306,7 +311,7 @@ const [editBusy, setEditBusy] = useState(false)
     ;(async () => {
       try {
         let list = await getProgrammes()
-        if (list.length === 0) {
+        if (list.length === 0 && builtins) {
           const created = await createProgramme('Full body', buildSeedDays())
           list = [created]
         }
@@ -509,7 +514,7 @@ const [editBusy, setEditBusy] = useState(false)
   function openEdit(name: string) {
     const m = meta[name] || { sets: 3, reps: 10, kg: null, note: '', unit: 'reps' as ExerciseUnit }
     setEditFrom(name)
-    setEditBuiltin(allExercises().includes(name))
+    setEditBuiltin(builtins && allExercises().includes(name))
     setEditName(name)
     setEditSets(String(m.sets))
     setEditReps(String(m.reps))
@@ -730,11 +735,11 @@ const [editBusy, setEditBusy] = useState(false)
   // Built-ins (minus renamed ones), your own, and anything ever logged or put in a programme
   const allEx = useMemo(
     () => Array.from(new Set([
-      ...allExercises().filter((n) => !hiddenEx.has(n)),
+      ...(builtins ? allExercises() : []).filter((n) => !hiddenEx.has(n)),
       ...customEx.map((e) => e.name),
       ...usedEx.map((e) => e.name),
     ])).sort((a, b) => a.localeCompare(b)),
-    [customEx, usedEx, hiddenEx],
+    [customEx, usedEx, hiddenEx, builtins],
   )
   const customNames = new Set(customEx.map((e) => e.name))
   const usedNames = new Set(usedEx.map((e) => e.name))
@@ -768,6 +773,26 @@ const [editBusy, setEditBusy] = useState(false)
 
   return (
     <section>
+      {noProgramme ? (
+        <Card>
+          <div style={{ padding: '10px 0 4px', fontWeight: 700 }}>No workout programme yet</div>
+          <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', margin: '0 0 var(--space-4)', lineHeight: 1.5 }}>
+            Make your own: give it a name, choose how many days it has, then fill each day with your exercises.
+          </p>
+          {progError && <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', margin: '0 0 8px' }}>{progError}</p>}
+          <button
+            onClick={() => {
+              setRenameValue('')
+              setNewDays([{ name: 'Day 1', src: null }])
+              setProgModalOpen(true)
+            }}
+            style={goldBtnStyle}
+          >
+            Create your first programme
+          </button>
+        </Card>
+      ) : (
+      <>
       {/* ── Save day ── */}
       <div style={{ marginBottom: 'var(--space-4)' }}>
         {confirmed ? (
@@ -996,6 +1021,8 @@ const [editBusy, setEditBusy] = useState(false)
         />
       </Card>
 
+      </>
+      )}
       {/* ── New exercise modal ── */}
       <Modal open={newExOpen} onClose={() => setNewExOpen(false)} title="New exercise">
         <label style={labelStyle}>
@@ -1175,6 +1202,7 @@ const [editBusy, setEditBusy] = useState(false)
           ))}
         </div>
 
+        {programme && (
         <label style={labelStyle}>
           Rename current
           <div style={{ display: 'flex', gap: 8 }}>
@@ -1187,6 +1215,7 @@ const [editBusy, setEditBusy] = useState(false)
             <button onClick={handleRenameProgramme} style={{ ...outlineBtnStyle, marginTop: 4, padding: '8px 14px' }}>Save</button>
           </div>
         </label>
+        )}
 
         <label style={labelStyle}>
           New programme name

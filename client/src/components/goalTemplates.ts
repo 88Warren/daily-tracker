@@ -1,0 +1,160 @@
+import type { GoalInputType, GoalPeriod } from '../types'
+
+/** A ready-made goal to start from. Everything can still be changed before it is added. */
+export interface GoalTemplate {
+  label: string
+  period: GoalPeriod
+  input_type: GoalInputType
+  target: number
+  unit: string
+  /** Amount added by each tap, for goals logged with a counter */
+  step: number
+  /** below means a limit to stay under, such as less coffee. Default: reach at least. */
+  direction?: 'above' | 'below'
+  /** Set when the app already has this built out (runs, books, alcohol...): it switches that feature on instead of making a plain goal. */
+  builtin?: string
+}
+
+export interface TemplateCategory {
+  name: string
+  /** Chip colour, a tint that works on the light and dark themes */
+  colour: string
+  goals: GoalTemplate[]
+}
+
+const t = (label: string, period: GoalPeriod, input_type: GoalInputType, target: number, unit: string, step = 1): GoalTemplate =>
+  ({ label, period, input_type, target, unit, step })
+/** Something the app already tracks with its own cards. The numbers here are only for display; the real ones come from the server. */
+const built = (label: string, builtin: string): GoalTemplate => ({ label, period: 'day', input_type: 'counter', target: 1, unit: '', step: 1, builtin })
+/** A limit to stay under */
+const less = (label: string, period: GoalPeriod, input_type: GoalInputType, target: number, unit: string, step = 1): GoalTemplate =>
+  ({ label, period, input_type, target, unit, step, direction: 'below' })
+/** Days since you stopped something */
+const quit = (label: string): GoalTemplate => ({ label, period: 'day', input_type: 'quit', target: 30, unit: 'days', step: 1 })
+
+export const TEMPLATE_CATEGORIES: TemplateCategory[] = [
+  {
+    name: 'Fitness',
+    colour: '#F2C879',
+    goals: [
+      t('Work out', 'week', 'counter', 3, 'sessions'),
+      t('Cardio', 'week', 'counter', 3, 'sessions'),
+      built('Lift weights', 'weights'),
+      built('Press-ups', 'pressups'),
+      t('Exercise', 'day', 'value', 30, 'minutes'),
+      built('Run', 'run'),
+      t('Cycle', 'week', 'value', 20, 'miles'),
+      t('Swim', 'week', 'counter', 1, 'swims'),
+      t('Stretch', 'day', 'toggle', 1, ''),
+      t('Yoga', 'week', 'counter', 2, 'sessions'),
+      t('Pilates', 'week', 'counter', 2, 'sessions'),
+      t('Dance', 'week', 'counter', 1, 'sessions'),
+      t('Play sport', 'week', 'counter', 1, 'games'),
+    ],
+  },
+  {
+    name: 'Health',
+    colour: '#A8D8D0',
+    goals: [
+      t('Wake up early', 'day', 'toggle', 1, ''),
+      t('Sleep early', 'day', 'toggle', 1, ''),
+      t('Sleep', 'day', 'value', 8, 'hours'),
+      t('Eat breakfast', 'day', 'toggle', 1, ''),
+      built('Drink water', 'water'),
+      t('Eat fruit and veg', 'day', 'counter', 5, 'portions'),
+      t('Cook at home', 'week', 'counter', 5, 'meals'),
+      built('Calorie intake', 'calories'),
+      built('Protein', 'protein'),
+      t('Calories burnt', 'day', 'value', 500, 'kcal'),
+      t('Steps', 'day', 'value', 10000, 'steps'),
+      built('Walk', 'walk'),
+      t('Move distance', 'day', 'value', 3, 'miles'),
+      t('Climb flights', 'day', 'counter', 10, 'flights'),
+      t('Take vitamins', 'day', 'toggle', 1, ''),
+      t('Shower', 'day', 'toggle', 1, ''),
+      t('Brush teeth', 'day', 'counter', 2, 'times'),
+      t('Floss', 'day', 'toggle', 1, ''),
+    ],
+  },
+  {
+    name: 'Mind',
+    colour: '#C9B6E4',
+    goals: [
+      t('Meditate', 'day', 'value', 10, 'minutes'),
+      t('Deep breathing', 'day', 'value', 5, 'minutes'),
+      t('Read', 'day', 'value', 20, 'minutes'),
+      t('Study', 'day', 'value', 60, 'minutes'),
+      t('Learn', 'day', 'value', 30, 'minutes'),
+      t('Practise a language', 'day', 'value', 15, 'minutes'),
+      t('Journal', 'day', 'toggle', 1, ''),
+      t('Self reflection', 'day', 'toggle', 1, ''),
+      t('Gratitude', 'day', 'toggle', 1, ''),
+      built('Read books', 'books'),
+      built('Listen to audiobooks', 'audiobooks'),
+    ],
+  },
+  {
+    name: 'Reduce',
+    colour: '#E8A0A0',
+    goals: [
+      less('Less coffee', 'day', 'counter', 2, 'cups'),
+      built('Less alcohol', 'alcohol'),
+      less('Less smoking', 'day', 'counter', 5, 'cigarettes'),
+      less('Less junk food', 'week', 'counter', 2, 'times'),
+      less('Less fast food', 'week', 'counter', 1, 'times'),
+      less('Less eating out', 'week', 'counter', 2, 'meals'),
+      less('Less shopping', 'week', 'counter', 2, 'trips'),
+      less('Less gambling', 'week', 'value', 20, '£'),
+      less('Less social media', 'day', 'value', 60, 'minutes'),
+      less('Less sugar', 'day', 'counter', 3, 'treats'),
+      less('Less screen time', 'day', 'value', 180, 'minutes'),
+    ],
+  },
+  {
+    name: 'Quit',
+    colour: '#9DB4C0',
+    goals: [
+      quit('Quit smoking'), quit('Quit drinking'), quit('Quit vaping'), quit('Quit social media'),
+      quit('Quit sugar'), quit('Quit caffeine'), quit('Quit junk food'), quit('Quit nail biting'), quit('Quit gambling'),
+    ],
+  },
+  {
+    name: 'Mood',
+    colour: '#B9B5E8',
+    goals: [{ label: 'Mood', period: 'day', input_type: 'mood', target: 1, unit: '', step: 1 }],
+  },
+  {
+    name: 'Body weight',
+    colour: '#F4A583',
+    goals: [
+      { label: 'Lose weight', period: 'day', input_type: 'weight', target: 0, unit: 'kg', step: 1, direction: 'below' },
+      { label: 'Gain weight', period: 'day', input_type: 'weight', target: 0, unit: 'kg', step: 1, direction: 'above' },
+    ],
+  },
+  {
+    name: 'Chores',
+    colour: '#B9C6CC',
+    goals: [
+      t('Make bed', 'day', 'toggle', 1, ''),
+      t('Wash dishes', 'day', 'toggle', 1, ''),
+      t('Clean', 'week', 'counter', 2, 'times'),
+      t('Vacuum', 'week', 'counter', 2, 'times'),
+      t('Dust', 'week', 'counter', 1, 'times'),
+      t('Laundry', 'week', 'counter', 2, 'loads'),
+      t('Water plants', 'week', 'counter', 2, 'times'),
+      t('Feed pet', 'day', 'counter', 2, 'meals'),
+      t('Take out trash', 'week', 'counter', 2, 'times'),
+      t('Grocery shop', 'week', 'counter', 1, 'trips'),
+      t('Pay bills', 'month', 'counter', 1, 'times'),
+    ],
+  },
+  {
+    name: 'Money and work',
+    colour: '#EFA89A',
+    goals: [
+      t('Save money', 'month', 'value', 200, '£'),
+      t('Deep work', 'day', 'value', 120, 'minutes'),
+      t('Tidy inbox', 'week', 'counter', 2, 'times'),
+    ],
+  },
+]

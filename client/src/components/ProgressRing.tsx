@@ -10,6 +10,8 @@ interface ProgressRingProps {
   label?: string
   sublabel?: string
   hideMax?: boolean
+  /** The limit is passed (a stay-under goal): the ring turns the warning colour. */
+  over?: boolean
 }
 
 export function ProgressRing({
@@ -20,6 +22,7 @@ export function ProgressRing({
   label,
   sublabel,
   hideMax = false,
+  over = false,
 }: ProgressRingProps) {
   const radius = (size - strokeWidth) / 2
   const circumference = 2 * Math.PI * radius
@@ -57,7 +60,7 @@ export function ProgressRing({
             cy={size / 2}
             r={radius}
             fill="none"
-            stroke={color}
+            stroke={over ? 'var(--color-warning)' : color}
             strokeWidth={strokeWidth}
             strokeDasharray={circumference}
             strokeDashoffset={offset}

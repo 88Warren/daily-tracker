@@ -1,5 +1,7 @@
 import webpush from 'web-push'
-import { getDb } from '../db/database'
+import { getDb, runWithDb, userDbExists } from '../db/database'
+import { authEnabled } from '../auth/config'
+import { nonOwnerUserIds } from '../auth/store'
 import { runReminders } from './reminders'
 import type { PushPayload } from './reminders'
 
@@ -55,13 +57,35 @@ export async function sendPush(payload: PushPayload, onlyEndpoint?: string): Pro
   return delivered
 }
 
-/** Checks once a minute whether a reminder is due. Does nothing until the VAPID keys are set. */
+/** Sends the reminder that is due for one account, if any. Each account has its own devices and goals. */
+async function checkOne(now: Date, builtins: boolean) {
+  await runReminders(now, (payload) => sendPush(payload), { builtins })
+}
+
+/**
+ * Checks once a minute whether a reminder is due, for the original account and for every other account.
+ * Does nothing until the VAPID keys are set.
+ */
 export function startReminderSchedule(): void {
   if (!pushConfigured()) {
     console.log('Reminders are off: set VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY to turn them on')
     return
   }
-  setInterval(() => {
-    runReminders(new Date(), (payload) => sendPush(payload)).catch((e) => console.error('Reminder check failed:', e))
+  setInterval(async () => {
+    const now = new Date()
+    try {
+      await checkOne(now, true)
+    } catch (e) {
+      console.error('Reminder check failed:', e)
+    }
+    if (!authEnabled()) return
+    for (const id of nonOwnerUserIds()) {
+      if (!userDbExists(id)) continue
+      try {
+        await runWithDb(id, () => checkOne(now, false))
+      } catch (e) {
+        console.error(`Reminder check failed for account ${id}:`, e)
+      }
+    }
   }, CHECK_EVERY_MS).unref()
 }

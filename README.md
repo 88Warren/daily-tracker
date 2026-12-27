@@ -51,6 +51,22 @@ npm test --workspace=server
 
 ---
 
+## Sign-in and extra users
+
+Sign-in uses Google or a passkey (fingerprint, face or device PIN). No passwords are stored. It is off until `AUTH_ENABLED=true`, so local development works as before.
+
+- **You (the owner):** the Google account in `OWNER_EMAIL` opens the original `tracker.db`. Nothing about your data changes.
+- **Everyone else:** registers on `/register` and gets their own blank database at `<DB_PATH>/users/<id>.db`, with no goals, targets or cards. They build their own from Settings. Only emails in `ALLOWED_EMAILS` can register, unless `ALLOW_OPEN_REGISTRATION=true`.
+- **Blank means blank:** a new account has no built-in goals, targets, programmes or exercises. Food, water and workouts are optional trackers, off until switched on in Settings > Trackers (water has no goal unless one is set). History and Year only show charts the account has data for, plus its own daily and weekly goals. Your own goals can be daily, weekly, monthly or yearly. Past entries for them can be added one at a time or imported from a CSV (`date, goal, value`) under History > Add past data. The original account sees everything it did before.
+- **Built-in trackers for new accounts:** some suggestions in Add goal are already built out as their own cards: Run, Walk, Lift weights, Press-ups, Read books, Listen to audiobooks, Less alcohol, Drink water, Calorie intake and Protein. Choosing one switches those cards on for that account and sets its goals (listed under Settings > Your trackers, where they can be edited or removed). Every other suggestion becomes a plain goal card. Each can also have a reminder (a time and weekdays), skipped once that day's run, drinks, water and so on are logged. They are defined in `server/src/utils/builtinGoals.ts`.
+- **Accounts:** kept in `<DB_PATH>/auth.db` (email, Google id, passkey public keys, sessions). Back it up with the rest of `DB_PATH`.
+- **Fingerprint:** after signing in with Google, add it on each device in Settings > Account. The login page then offers "Sign in with fingerprint". Passkeys only work on the hostname in `APP_ORIGIN` (https, or localhost).
+- **Profile:** `/profile` shows your email, with Change email (sign in with the new Google account to prove it is yours; your data stays with your profile), fingerprint sign-in, and Sign out. The owner also manages the list of who can register there. Garmin is for the owner's account only.
+- **Try it locally:** run `npm run dev:login`. It starts the app with sign-in on, a throwaway database in `data/login-test` (your real data is not touched) and a "sign in as any email" box on the login page. Use `owner@test.local` to see the owner view and any other address to see a blank account. Delete `data/login-test` to start again.
+- **Setup:** in the Google Cloud console, add `<APP_ORIGIN>/api/auth/google/callback` to the OAuth client's redirect URIs, then set the variables in `server/.env.example`. With sign-in on, basic auth is no longer used.
+- **Not yet per user:** the daily automatic backup and the Garmin schedule run for the owner only. Other users can back up by hand. Push reminders run for every account (see below).
+- **Goal types and reminders:** a goal can be a count, yes/no or amount, either to reach or to stay under ("less coffee"), or a quit goal (days since you stopped, with your best run), a mood (1 to 5 a day) or body weight (follows the weight you log, so it also feeds History). Any goal can have a reminder at a time you choose, on chosen weekdays (daily and weekly goals) or a day of the month. A weekly goal can be broken down into a daily goal, and a monthly goal into weekly and daily ones: you log the shortest goal and the longer ones add it up. Reminders are skipped once the goal is done, and arrive on devices with notifications turned on in Settings. The built-in reminders (press-ups, food, water...) stay with the original account.
+
 ## Backups
 
 While the server runs it copies the whole database to `backups/tracker-backup.db` inside the database folder (`/data/backups` in Docker) once a day, and 10 seconds after start-up if there is no backup or it is over a day old. Each backup is built in a temporary file, checked with SQLite's integrity check, then moved over the old one, so there is only ever one backup file and a failed run leaves the last good one in place. It is about the size of the database, under 1 MB at the moment.

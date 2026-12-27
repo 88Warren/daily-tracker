@@ -7,7 +7,7 @@ const PAGES = ['today', 'week', 'month', 'year']
 const ID_RE = /^[A-Za-z0-9_:.-]{1,64}$/
 const MAX_IDS = 300
 
-function readList(key: string): string[] {
+export function readList(key: string): string[] {
   const row = getDb().prepare('SELECT value FROM ui_layout WHERE key = ?').get(key) as { value: string } | undefined
   if (!row) return []
   try {
@@ -18,7 +18,7 @@ function readList(key: string): string[] {
   }
 }
 
-function writeList(key: string, ids: string[]) {
+export function writeList(key: string, ids: string[]) {
   getDb()
     .prepare(`
       INSERT INTO ui_layout (key, value, updated_at) VALUES (?, ?, datetime('now'))

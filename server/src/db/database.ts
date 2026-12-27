@@ -1,16 +1,54 @@
 import Database from 'better-sqlite3'
 import path from 'path'
 import fs from 'fs'
+import { AsyncLocalStorage } from 'async_hooks'
+import { BLANK_USER_HIDDEN_CARDS } from './blankUser'
 
 
 let db: Database.Database
+// The database for the request being handled. Set by the auth middleware for signed-in users other
+// than the owner. Outside a request (background jobs, tests) getDb() falls back to the owner's tracker.db.
+const requestDb = new AsyncLocalStorage<{ db: Database.Database; userId: number }>()
+const userDbs = new Map<number, Database.Database>()
 
 /** The folder holding tracker.db. Read at call time: dotenv.config() runs after imports are evaluated. */
 export function getDbDir(): string {
   return process.env.DB_PATH || path.join(__dirname, '../../../data')
 }
 
+/** Whether this user already has a database file. Reminders skip anyone who has never opened the app. */
+export function userDbExists(userId: number): boolean {
+  return userDbs.has(userId) || fs.existsSync(path.join(getDbDir(), 'users', `${userId}.db`))
+}
+
+/** Run fn with getDb() returning this database for everything it calls, including async work. */
+export function runWithDb<T>(userId: number, fn: () => T): T {
+  return requestDb.run({ db: getUserDb(userId), userId }, fn)
+}
+/** The id of the non-owner user this request belongs to, or null for the owner and background jobs. */
+export function getRequestUserId(): number | null {
+  return requestDb.getStore()?.userId ?? null
+}
+
+/** One database file per user, created empty on first use: <DB_PATH>/users/<id>.db */
+export function getUserDb(userId: number): Database.Database {
+  let udb = userDbs.get(userId)
+  if (!udb) {
+    const dir = path.join(getDbDir(), 'users')
+    fs.mkdirSync(dir, { recursive: true })
+    udb = new Database(path.join(dir, `${userId}.db`))
+    udb.pragma('journal_mode = WAL')
+    udb.pragma('foreign_keys = ON')
+    initSchema(udb)
+    seedBlankUser(udb)
+    userDbs.set(userId, udb)
+  }
+  return udb
+}
+
 export function getDb(): Database.Database {
+  const scoped = requestDb.getStore()
+  if (scoped) return scoped.db
   if (!db) {
     const dbDir = getDbDir()
     fs.mkdirSync(dbDir, { recursive: true })
@@ -21,9 +59,26 @@ export function getDb(): Database.Database {
   return db
 }
 
+/** Opens the owner's database (tracker.db), creates any missing tables and seeds the owner's defaults. */
 export function initDb(): void {
   const db = getDb()
+  initSchema(db)
+  seedDefaultTargets(db)
+  console.log('Database initialised')
+}
 
+/** A new user starts with nothing: no targets, no goals, and every built-in card hidden. */
+function seedBlankUser(db: Database.Database): void {
+  const seed = db.prepare('INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)')
+  seed.run('theme', 'light')
+  // Food, water and workouts are optional: they stay off until the user turns them on in Settings
+  for (const key of ['track_food', 'track_water', 'track_workouts']) seed.run(key, '0')
+  db.prepare("INSERT OR IGNORE INTO ui_layout (key, value) VALUES ('hidden', ?)")
+    .run(JSON.stringify(BLANK_USER_HIDDEN_CARDS))
+}
+
+/** Creates and migrates every table. Safe to run again on an existing database. */
+function initSchema(db: Database.Database): void {
   db.exec(`
     -- Daily habit logs: one row per habit per day
     CREATE TABLE IF NOT EXISTS habit_logs (
@@ -170,11 +225,11 @@ export function initDb(): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS custom_goals (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
-      period      TEXT NOT NULL CHECK (period IN ('day','week','year')),
+      period      TEXT NOT NULL CHECK (period IN ('day','week','month','year')),
       label       TEXT NOT NULL,
       unit        TEXT NOT NULL DEFAULT '',
       target      REAL NOT NULL DEFAULT 1,
-      input_type  TEXT NOT NULL DEFAULT 'counter' CHECK (input_type IN ('counter','toggle','value')),
+      input_type  TEXT NOT NULL DEFAULT 'counter' CHECK (input_type IN ('counter','toggle','value','quit','mood','weight')),
       step        REAL NOT NULL DEFAULT 1,
       direction   TEXT NOT NULL DEFAULT 'above' CHECK (direction IN ('above','below')),
       display     TEXT NOT NULL DEFAULT 'ring' CHECK (display IN ('ring','bar','number')),
@@ -211,6 +266,11 @@ export function initDb(): void {
   // Rows created by file imports carry a source so a re-import replaces them instead of duplicating
   // A yearly goal of your own can be stopped from a given year on; its logs are kept
   try { db.exec(`ALTER TABLE custom_goals ADD COLUMN stopped_year INTEGER`) } catch { /* already exists */ }
+  // Quit goals (date stopped, best run), body weight goals (starting weight) and goal reminders
+  for (const col of ['quit_since TEXT', 'best_days INTEGER NOT NULL DEFAULT 0', 'start_value REAL', 'remind_time TEXT', 'remind_days TEXT']) {
+    try { db.exec(`ALTER TABLE custom_goals ADD COLUMN ${col}`) } catch { /* already exists */ }
+  }
+  upgradeCustomGoalsTable(db)
   try { db.exec(`ALTER TABLE activity_entries ADD COLUMN source TEXT`) } catch { /* already exists */ }
   try { db.exec(`ALTER TABLE drink_entries ADD COLUMN source TEXT`) } catch { /* already exists */ }
   try { db.exec(`ALTER TABLE workout_sets ADD COLUMN superset_with TEXT`) } catch { /* already exists */ }
@@ -320,6 +380,12 @@ export function initDb(): void {
       enabled     INTEGER NOT NULL DEFAULT 1,
       time        TEXT NOT NULL
     );
+    -- Reminders for the built-in trackers a new account switches on (run, water, books...): a time, and weekdays (none means every day)
+    CREATE TABLE IF NOT EXISTS builtin_reminders (
+      feature_key TEXT PRIMARY KEY,
+      time        TEXT NOT NULL,
+      days        TEXT
+    );
     -- A reminder is sent at most once a day per kind
     CREATE TABLE IF NOT EXISTS reminder_log (
       date        TEXT NOT NULL,
@@ -422,8 +488,38 @@ export function initDb(): void {
     `)
   }
 
-  seedDefaultTargets(db)
-  console.log('Database initialised')
+}
+
+/**
+ * Older databases only allow day, week and year in custom_goals.period and counter, toggle and value in
+ * custom_goals.input_type. SQLite cannot change a CHECK in place, so the table is rebuilt once with its
+ * rows kept. Foreign keys are switched off while it is swapped, otherwise dropping the old table would
+ * delete every goal log through ON DELETE CASCADE.
+ */
+function upgradeCustomGoalsTable(db: Database.Database): void {
+  const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'custom_goals'").get() as { sql: string } | undefined
+  if (!row) return
+  const oldPeriod = "CHECK (period IN ('day','week','year'))"
+  const oldType = "CHECK (input_type IN ('counter','toggle','value'))"
+  if (!row.sql.includes(oldPeriod) && !row.sql.includes(oldType)) return // already current, or not a shape we know: leave it alone
+  const next = row.sql
+    .replace(oldPeriod, "CHECK (period IN ('day','week','month','year'))")
+    .replace(oldType, "CHECK (input_type IN ('counter','toggle','value','quit','mood','weight'))")
+    .replace(/CREATE TABLE (IF NOT EXISTS )?"?custom_goals"?/, 'CREATE TABLE custom_goals_new')
+  db.pragma('foreign_keys = OFF')
+  try {
+    db.transaction(() => {
+      db.exec('DROP TABLE IF EXISTS custom_goals_new')
+      db.exec(next)
+      db.exec('INSERT INTO custom_goals_new SELECT * FROM custom_goals')
+      db.exec('DROP TABLE custom_goals')
+      db.exec('ALTER TABLE custom_goals_new RENAME TO custom_goals')
+      const broken = db.pragma('foreign_key_check') as unknown[]
+      if (broken.length) throw new Error('Rebuilding custom_goals left broken references; nothing was changed')
+    })()
+  } finally {
+    db.pragma('foreign_keys = ON')
+  }
 }
 
 function seedDefaultTargets(db: Database.Database): void {

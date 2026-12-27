@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react'
+import React, { useEffect, useState, useRef } from 'react'
 import { Card } from './Card'
 import { logMetric } from '../api/metrics'
 import { addDrink } from '../api/drinks'
@@ -6,6 +6,9 @@ import { upsertLog } from '../api/logs'
 import { addActivity } from '../api/activities'
 import { addWorkoutSet } from '../api/workouts'
 import { runImport } from '../api/imports'
+import { useAuth } from './AuthContext'
+import { getCustomGoals, logCustomGoal } from '../api/customGoals'
+import type { CustomGoal } from '../types'
 import { readLeadingDate } from '../utils/parseDate'
 import type { ImportSource, ImportSummary } from '../api/imports'
 
@@ -14,7 +17,7 @@ import type { ImportSource, ImportSummary } from '../api/imports'
 // ---------------------------------------------------------------------------
 
 type Mode = 'one' | 'paste' | 'import'
-type EntryType = 'weight' | 'bodyfat' | 'alcohol' | 'drinkfree' | 'activity' | 'lift'
+type EntryType = 'weight' | 'bodyfat' | 'alcohol' | 'drinkfree' | 'activity' | 'lift' | 'goal'
 type ActivityKind = 'Run' | 'Walk' | 'Weights'
 
 interface ParsedEntry {
@@ -314,6 +317,20 @@ function OneAtATime() {
   const [liftReps, setLiftReps] = useState('')
   const [liftSets, setLiftSets] = useState('1')
 
+  const { user: signedIn } = useAuth()
+  const isNewAccount = !!signedIn && !signedIn.isOwner
+  // Your own goals
+  const [myGoals, setMyGoals] = useState<CustomGoal[]>([])
+  const [goalId, setGoalId] = useState<number | null>(null)
+  const [goalVal, setGoalVal] = useState('')
+  useEffect(() => {
+    getCustomGoals().then((r) => {
+      const own = r.goals.filter((g) => g.period !== 'year' && ['counter', 'toggle', 'value', 'mood'].includes(g.input_type))
+      setMyGoals(own)
+      setGoalId((cur) => cur ?? own[0]?.id ?? null)
+    }).catch(() => {})
+  }, [])
+  const chosenGoal = myGoals.find((g) => g.id === goalId)
   // Feedback
   const [saving, setSaving] = useState(false)
   const [status, setStatus] = useState<'idle' | 'success' | 'error'>('idle')
@@ -350,6 +367,10 @@ function OneAtATime() {
           km: actKind === 'Weights' ? 0 : Math.round((parseFloat(actKm) || 0) * KM_PER_MILE * 1000) / 1000,
           minutes: parseFloat(actMin) || 0,
         })
+      } else if (type === 'goal') {
+        if (!chosenGoal) throw new Error('no goal')
+        await logCustomGoal(chosenGoal.id, { date, value: chosenGoal.input_type === 'toggle' ? 1 : parseFloat(goalVal) })
+        setGoalVal('')
       } else if (type === 'lift') {
         const sets = Math.max(1, parseInt(liftSets, 10) || 1)
         for (let i = 0; i < sets; i++) {
@@ -373,9 +394,10 @@ function OneAtATime() {
     { key: 'weight', label: 'Weight' },
     { key: 'bodyfat', label: 'Body fat' },
     { key: 'alcohol', label: 'Alcohol' },
-    { key: 'drinkfree', label: 'Drink-free' },
+    ...(isNewAccount ? [] : [{ key: 'drinkfree' as EntryType, label: 'Drink-free' }]),
     { key: 'activity', label: 'Activity' },
     { key: 'lift', label: 'Lift' },
+    ...(myGoals.length > 0 ? [{ key: 'goal' as EntryType, label: 'My goals' }] : []),
   ]
 
   const activityKinds: ActivityKind[] = ['Run', 'Walk', 'Weights']
@@ -508,6 +530,27 @@ function OneAtATime() {
                 />
               </div>
             </div>
+          )}
+        </>
+      )}
+
+      {type === 'goal' && chosenGoal && (
+        <>
+          <label style={labelStyle}>Goal</label>
+          <div style={chipRowStyle}>
+            {myGoals.map(g => (
+              <Chip key={g.id} label={g.label} selected={g.id === goalId} onClick={() => setGoalId(g.id)} />
+            ))}
+          </div>
+          {chosenGoal.input_type === 'toggle' ? (
+            <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', margin: '8px 0 0' }}>
+              Saves {chosenGoal.label} as done on this date.
+            </p>
+          ) : (
+            <>
+              <label style={labelStyle}>{chosenGoal.input_type === 'mood' ? 'Mood, 1 (awful) to 5 (great)' : `Amount${chosenGoal.unit ? ` (${chosenGoal.unit})` : ''} for the day`}</label>
+              <TextInput type="number" step={chosenGoal.input_type === 'mood' ? '1' : 'any'} min={chosenGoal.input_type === 'mood' ? '1' : '0'} max={chosenGoal.input_type === 'mood' ? '5' : undefined} value={goalVal} onChange={e => setGoalVal(e.target.value)} required />
+            </>
           )}
         </>
       )}
@@ -729,10 +772,13 @@ const IMPORT_SOURCES: Array<{ key: ImportSource; label: string; columns: string;
   { key: 'weights_sessions', label: 'Weights sessions', columns: 'date', hint: 'One weights session per row.' },
   { key: 'workout_sets', label: 'Workout sets', columns: 'date, exercise, kg, reps', hint: 'One row per set. Leave kg blank for bodyweight. Saved workout days are not changed.' },
   { key: 'meals_and_recipes', label: 'Meals & recipes', columns: 'type, name, servings, ingredient, amount, unit, kcal, protein_g, method, link', hint: 'One row per ingredient, with the name, servings, method and link repeated. type is meal or recipe. unit is g, ml or each; kcal and protein_g are per 100 g or 100 ml, or per item for each. Ones already in the app are left as they are.' },
+  { key: 'custom_goals', label: 'My goals', columns: 'date, goal, value', hint: 'One row per goal per day. goal is the name of one of your goals, exactly as in Settings; add the goal there first. value is the amount for the day, or leave it blank for done once. Settings > Your data downloads a file in this format (custom_goal_logs.csv).' },
   { key: 'year_in_review', label: 'Year in review', columns: 'year, service, field, value', hint: 'Numbers typed in from other apps. service is spotify, strava, duolingo or other; field is the name of the number (for example minutes_listened). A service already filled in for that year is left as it is.' },
 ]
 
 const COUNT_LABELS: Record<string, string> = {
+  entries: 'entries',
+  goals: 'goals',
   runs: 'runs',
   walks: 'walks',
   other_activities: 'other activities',
@@ -758,8 +804,16 @@ const COUNT_LABELS: Record<string, string> = {
   replaced_in_app: 'in the app on those days, to be replaced',
 }
 
+// Formats that only make sense for the original account's own built-in habits
+const OWNER_ONLY_SOURCES: ImportSource[] = ['parkruns', 'year_in_review', 'weights_sessions', 'drink_free_days']
+
 function ImportFile() {
-  const [source, setSource] = useState<ImportSource>('running_walking')
+  const { user } = useAuth()
+  const isNew = !!user && !user.isOwner
+  const sources = isNew
+    ? [IMPORT_SOURCES.find((s) => s.key === 'custom_goals')!, ...IMPORT_SOURCES.filter((s) => s.key !== 'custom_goals' && !OWNER_ONLY_SOURCES.includes(s.key))]
+    : IMPORT_SOURCES
+  const [source, setSource] = useState<ImportSource>(isNew ? 'custom_goals' : 'running_walking')
   const [text, setText] = useState('')
   const [fileName, setFileName] = useState('')
   const [summary, setSummary] = useState<ImportSummary | null>(null)
@@ -807,7 +861,7 @@ function ImportFile() {
   return (
     <div>
       <div style={{ ...chipRowStyle, marginBottom: 8 }}>
-        {IMPORT_SOURCES.map((s) => (
+        {sources.map((s) => (
           <Chip key={s.key} label={s.label} selected={source === s.key} onClick={() => reset(s.key)} />
         ))}
       </div>

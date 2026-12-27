@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import type { CSSProperties, ReactNode } from 'react'
 import {
   DndContext, closestCenter, KeyboardSensor, MouseSensor, TouchSensor, useSensor, useSensors,
@@ -77,6 +78,24 @@ export function CardGrid({ page, items, loading = false, equalHeight = false }: 
   }
 
   if (!ready || loading) return <SkeletonGrid />
+  if (visible.length === 0) {
+    return (
+      <div style={{ textAlign: 'center', padding: '40px 16px', color: 'var(--color-text-secondary)' }}>
+        <div style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--color-text-primary)', marginBottom: 6 }}>
+          Nothing to track here yet
+        </div>
+        <p style={{ fontSize: 'var(--text-sm)', margin: '0 0 var(--space-4)' }}>
+          Add a goal of your own in Settings and it will show up here.
+        </p>
+        <Link
+          to="/settings"
+          style={{ color: 'var(--color-accent-dark)', fontWeight: 600, fontSize: 'var(--text-sm)', textDecoration: 'none' }}
+        >
+          Go to Settings →
+        </Link>
+      </div>
+    )
+  }
 
   return (
     <div>

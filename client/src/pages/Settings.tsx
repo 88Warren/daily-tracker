@@ -6,6 +6,14 @@ import type { UntrackedGoal } from '../api/goals'
 import { getSettings, updateSettings } from '../api/settings'
 import { NotificationSettings } from '../components/NotificationSettings'
 import { GarminSettings } from '../components/GarminSettings'
+import { Link } from 'react-router-dom'
+import { ChevronRight } from 'lucide-react'
+import { useAuth } from '../components/AuthContext'
+import { TrackersSettings } from '../components/TrackersSettings'
+import { BuiltInTrackersSettings } from '../components/BuiltInTrackersSettings'
+import { useTrackers } from '../components/TrackersContext'
+import { AddGoalFlow } from '../components/AddGoalFlow'
+import { ReminderFields } from '../components/ReminderFields'
 import { getBackupInfo, runBackupNow } from '../api/backup'
 import type { BackupInfo } from '../api/backup'
 import { getCustomGoals, createCustomGoal, updateCustomGoal } from '../api/customGoals'
@@ -20,15 +28,18 @@ import type {
 type SaveState = 'idle' | 'saving' | 'saved' | 'error'
 type YearlyEdit = { target: string; q1: string; q2: string; q3: string; q4: string }
 
-type CardKey = GoalPeriod | 'month'
+type CardKey = 'goals' | 'builtin' | 'year'
 
-const PERIOD_NOUN: Record<GoalPeriod, string> = { day: 'daily', week: 'weekly', year: 'yearly' }
+const PERIOD_NOUN: Record<GoalPeriod, string> = { day: 'daily', week: 'weekly', month: 'monthly', year: 'yearly' }
 
 function formatBackupTime(iso: string): string {
   return new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
 export function Settings() {
+  const { user } = useAuth()
+  // Push reminders and Garmin belong to the owner's account only
+  const notOwner = !!user && !user.isOwner
   const [backup, setBackup] = useState<BackupInfo | null>(null)
   const [backupBusy, setBackupBusy] = useState(false)
   const [backupError, setBackupError] = useState(false)
@@ -73,7 +84,11 @@ export function Settings() {
 
   const layout = useLayout()
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set())
-  useEffect(() => { if (layout.ready) setHiddenIds(new Set(layout.hidden)) }, [layout.ready])
+  const trackers = useTrackers()
+  // Bumped when a built-in tracker is added, changed or removed, so lists that show them reload
+  const [builtInVersion, setBuiltInVersion] = useState(0)
+  // The saved list is taken again whenever it changes, so adding a tracker is never undone by a later Save
+  useEffect(() => { if (layout.ready) setHiddenIds(new Set(layout.hidden)) }, [layout.ready, layout.hidden])
 
   function toggleHidden(id: string) {
     setHiddenIds((prev) => {
@@ -86,7 +101,7 @@ export function Settings() {
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
-  const [status, setStatus] = useState<Record<CardKey, SaveState>>({ day: 'idle', week: 'idle', month: 'idle', year: 'idle' })
+  const [status, setStatus] = useState<Record<CardKey, SaveState>>({ goals: 'idle', builtin: 'idle', year: 'idle' })
 
   function setCardStatus(period: CardKey, state: SaveState) {
     setStatus((s) => ({ ...s, [period]: state }))
@@ -185,65 +200,67 @@ export function Settings() {
   // ── Custom goal helpers ─────────────────────────────────────────────────────
   const merged = (g: CustomGoal): CustomGoal => ({ ...g, ...customEdits[g.id] })
   const goalsFor = (period: GoalPeriod) => customGoals.filter((g) => g.period === period).map(merged)
-  const feeders = customGoals.filter((g) => g.period !== 'year')
-  const rowsFor = (group: 'day' | 'week' | 'month') => [
-    ...cardsFor(group).map((c) => ({ id: c.id, label: c.label })),
-    ...(group === 'month' ? [] : goalsFor(group).map((g) => ({ id: `custom:${g.id}`, label: g.label }))),
-  ]
+  // Only goals that add up amounts can fill in a yearly goal
+  const feeders = customGoals.filter((g) => g.period !== 'year' && ['counter', 'toggle', 'value'].includes(g.input_type))
+  const rowsFor = (group: 'day' | 'week' | 'month') => cardsFor(group).map((c) => ({ id: c.id, label: c.label }))
 
   function editGoal(id: number, patch: CustomGoalInput) {
     setCustomEdits((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }))
   }
 
-  async function saveCustom(period: GoalPeriod) {
+  async function saveCustom(periods: GoalPeriod[]) {
     const jobs = customGoals
-      .filter((g) => g.period === period && customEdits[g.id])
+      .filter((g) => periods.includes(g.period) && customEdits[g.id])
       .map((g) => updateCustomGoal(g.id, customEdits[g.id]))
     await Promise.all(jobs)
     setCustomEdits((prev) => {
       const next = { ...prev }
-      for (const g of customGoals) if (g.period === period) delete next[g.id]
+      for (const g of customGoals) if (periods.includes(g.period)) delete next[g.id]
       return next
     })
     await reloadCustom()
   }
-
-  async function handleCreate(input: CustomGoalInput & { period: GoalPeriod; label: string; target: number }) {
-    await createCustomGoal(input)
+  // The add-goal flow can make several goals at once (a goal and the shorter goals that fill it in), so it
+  // creates them one by one and the page is refreshed once at the end
+  const handleCreate = createCustomGoal
+  async function handleAddDone() {
     setAddPeriod(null)
-    await reloadCustom()
+    await Promise.all([reloadCustom(), refreshBuiltIns()])
   }
-
+  /** After a built-in tracker was switched on, changed or off: its cards, trackers and yearly goals have changed on the server. */
+  async function refreshBuiltIns() {
+    await Promise.all([layout.reload(), trackers.refresh(), loadGoalYear(goalYear)])
+    setBuiltInVersion((v) => v + 1)
+  }
   // ── Save handlers (one per card) ────────────────────────────────────────────
-  async function saveDaily() {
-    setCardStatus('day', 'saving')
+  /** Your own daily, weekly and monthly goals, and which of them show on the dashboard. */
+  async function saveGoals() {
+    setCardStatus('goals', 'saving')
+    try {
+      await saveCustom(['day', 'week', 'month'])
+      await layout.setHidden([...hiddenIds])
+      setCardStatus('goals', 'saved')
+    } catch {
+      setCardStatus('goals', 'error')
+    }
+  }
+  /** The original account's built-in targets and cards. */
+  async function saveBuiltIn() {
+    setCardStatus('builtin', 'saving')
     try {
       const result = await updateSettings({ ...appSettings, ...appEdits })
       setAppSettings(result.settings)
       setAppEdits({})
       document.documentElement.dataset.theme = result.settings.theme
-      await saveCustom('day')
-      await layout.setHidden([...hiddenIds])
-      setCardStatus('day', 'saved')
-    } catch {
-      setCardStatus('day', 'error')
-    }
-  }
-
-  async function saveWeekly() {
-    setCardStatus('week', 'saving')
-    try {
       await Promise.all(
         weeklyGoals.map((g) => updateWeeklyTarget(g.goal_key, parseFloat(weeklyEdits[g.goal_key]) || g.target, year)),
       )
-      await saveCustom('week')
       await layout.setHidden([...hiddenIds])
-      setCardStatus('week', 'saved')
+      setCardStatus('builtin', 'saved')
     } catch {
-      setCardStatus('week', 'error')
+      setCardStatus('builtin', 'error')
     }
   }
-
   async function saveYearly() {
     setCardStatus('year', 'saving')
     try {
@@ -262,21 +279,11 @@ export function Settings() {
           }, goalYear)
         }),
       )
-      await saveCustom('year')
+      await saveCustom(['year'])
       await layout.setHidden([...hiddenIds])
       setCardStatus('year', 'saved')
     } catch {
       setCardStatus('year', 'error')
-    }
-  }
-
-  async function saveMonth() {
-    setCardStatus('month', 'saving')
-    try {
-      await layout.setHidden([...hiddenIds])
-      setCardStatus('month', 'saved')
-    } catch {
-      setCardStatus('month', 'error')
     }
   }
 
@@ -314,9 +321,10 @@ export function Settings() {
   return (
     <main style={layoutStyle}>
       <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', margin: 0 }}>
-        Set your targets and add your own goals for each period.
+        {notOwner ? 'Add your own goals for each period.' : 'Set your targets and add your own goals for each period.'}
       </p>
 
+      {notOwner && <TrackersSettings />}
       {loading ? (
         <div style={{ height: 200, backgroundColor: 'var(--color-surface)', borderRadius: 'var(--radius-xl)', animation: 'pulse 1.5s ease-in-out infinite' }} />
       ) : error ? (
@@ -325,70 +333,69 @@ export function Settings() {
         </p>
       ) : (
         <>
-          {/* ── Daily ── */}
+          {/* ── Your goals ── */}
           <Card>
-            <h2 style={titleStyle}>Daily goals</h2>
-            <div style={fieldGrid}>
-              {dailyFields.map(({ key, label, unit }) => (
-                <label key={key} style={fieldStyle}>
-                  <span style={labelStyle}>{label} <span style={mutedXs}>({unit})</span></span>
-                  <input
-                    type="number"
-                    value={appField(key)}
-                    onChange={(e) => setAppField(key, e.target.value)}
-                    style={inputStyle}
-                    onFocus={focusIn}
-                    onBlur={focusOut}
-                  />
-                </label>
-              ))}
-            </div>
-
-            <VisibilityList rows={rowsFor('day')} hidden={hiddenIds} onToggle={toggleHidden} />
+            <h2 style={titleStyle}>Your goals</h2>
+            <p style={{ ...mutedXs, fontSize: 'var(--text-sm)', margin: '0 0 var(--space-3)', lineHeight: 1.5 }}>
+              Daily, weekly and monthly goals. Tap a goal to edit it.
+            </p>
             <CustomGoalList
-              period="day"
-              goals={goalsFor('day')}
+              goals={[...goalsFor('day'), ...goalsFor('week'), ...goalsFor('month')]}
               feeders={feeders}
               onChange={editGoal}
+              hidden={hiddenIds}
+              onToggleHidden={toggleHidden}
+              emptyText="No goals yet. Add your first one."
             />
-            <CardActions noun="daily goals" status={status.day} onAdd={() => setAddPeriod('day')} onSave={saveDaily} />
+            <CardActions noun="goals" status={status.goals} onAdd={() => setAddPeriod('day')} onSave={saveGoals} />
           </Card>
-
-          {/* ── Weekly ── */}
-          <Card>
-            <h2 style={titleStyle}>Weekly goals</h2>
-            <div style={fieldGrid}>
-              {weeklyGoals.map((goal) => (
-                <label key={goal.goal_key} style={fieldStyle}>
-                  <span style={labelStyle}>{goal.label} <span style={mutedXs}>({goal.unit})</span></span>
-                  <input
-                    type="number"
-                    value={weeklyEdits[goal.goal_key] ?? ''}
-                    onChange={(e) => setWeeklyEdits((prev) => ({ ...prev, [goal.goal_key]: e.target.value }))}
-                    style={inputStyle}
-                    onFocus={focusIn}
-                    onBlur={focusOut}
-                  />
-                </label>
-              ))}
-            </div>
-            <VisibilityList rows={rowsFor('week')} hidden={hiddenIds} onToggle={toggleHidden} />
-            <CustomGoalList
-              period="week"
-              goals={goalsFor('week')}
-              feeders={feeders}
-              onChange={editGoal}
-            />
-            <CardActions noun="weekly goals" status={status.week} onAdd={() => setAddPeriod('week')} onSave={saveWeekly} />
-          </Card>
-
-          {/* ── Monthly cards ── */}
-          <Card>
-            <h2 style={titleStyle}>Monthly cards</h2>
-            <VisibilityList rows={rowsFor('month')} hidden={hiddenIds} onToggle={toggleHidden} />
-            <CardActions noun="monthly cards" status={status.month} onSave={saveMonth} />
-          </Card>
-
+          {/* ── Built-in trackers this account has switched on ── */}
+          {notOwner && <BuiltInTrackersSettings version={builtInVersion} onChanged={refreshBuiltIns} />}
+          {/* ── Built-in targets and cards (the original account) ── */}
+          {!notOwner && (
+            <Card>
+              <h2 style={titleStyle}>Built-in targets and cards</h2>
+              <div style={{ ...labelStyle, fontWeight: 700, marginBottom: 'var(--space-2)' }}>Daily</div>
+              <div style={fieldGrid}>
+                {dailyFields.map(({ key, label, unit }) => (
+                  <label key={key} style={fieldStyle}>
+                    <span style={labelStyle}>{label} <span style={mutedXs}>({unit})</span></span>
+                    <input
+                      type="number"
+                      value={appField(key)}
+                      onChange={(e) => setAppField(key, e.target.value)}
+                      style={inputStyle}
+                      onFocus={focusIn}
+                      onBlur={focusOut}
+                    />
+                  </label>
+                ))}
+              </div>
+              <VisibilityList rows={rowsFor('day')} hidden={hiddenIds} onToggle={toggleHidden} />
+              <div style={{ ...labelStyle, fontWeight: 700, margin: 'var(--space-5) 0 var(--space-2)' }}>Weekly</div>
+              {weeklyGoals.length > 0 && (
+                <div style={fieldGrid}>
+                  {weeklyGoals.map((goal) => (
+                    <label key={goal.goal_key} style={fieldStyle}>
+                      <span style={labelStyle}>{goal.label} <span style={mutedXs}>({goal.unit})</span></span>
+                      <input
+                        type="number"
+                        value={weeklyEdits[goal.goal_key] ?? ''}
+                        onChange={(e) => setWeeklyEdits((prev) => ({ ...prev, [goal.goal_key]: e.target.value }))}
+                        style={inputStyle}
+                        onFocus={focusIn}
+                        onBlur={focusOut}
+                      />
+                    </label>
+                  ))}
+                </div>
+              )}
+              <VisibilityList rows={rowsFor('week')} hidden={hiddenIds} onToggle={toggleHidden} />
+              <div style={{ ...labelStyle, fontWeight: 700, margin: 'var(--space-5) 0 var(--space-2)' }}>Monthly</div>
+              <VisibilityList rows={rowsFor('month')} hidden={hiddenIds} onToggle={toggleHidden} />
+              <CardActions noun="built-in targets and cards" status={status.builtin} onSave={saveBuiltIn} />
+            </Card>
+          )}
           {/* ── Yearly ── */}
           <Card>
             <h2 style={titleStyle}>{goalYear} goals</h2>
@@ -490,16 +497,32 @@ export function Settings() {
               </div>
             )}
             <CustomGoalList
-              period="year"
+              title="Your yearly goals"
               goals={goalsFor('year')}
               feeders={feeders}
               onChange={editGoal}
+              hidden={hiddenIds}
+              onToggleHidden={toggleHidden}
             />
             <CardActions noun="yearly goals" status={status.year} onAdd={() => setAddPeriod('year')} onSave={saveYearly} />
           </Card>
         </>
       )}
 
+      {/* ── Profile ── */}
+      {user && (
+        <Link to="/profile" style={{ textDecoration: 'none', color: 'inherit' }}>
+          <Card style={{ padding: '16px 16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <div style={{ minWidth: 0 }}>
+                <h2 style={{ ...cardTitle, margin: '0 0 4px' }}>Profile</h2>
+                <div style={{ ...mutedXs, fontSize: 'var(--text-sm)', overflowWrap: 'anywhere' }}>{user.email}</div>
+              </div>
+              <ChevronRight size={20} color="var(--color-text-muted)" style={{ flexShrink: 0 }} />
+            </div>
+          </Card>
+        </Link>
+      )}
       {/* ── Appearance ── */}
       <Card>
         <h2 style={titleStyle}>Appearance</h2>
@@ -530,7 +553,7 @@ export function Settings() {
       {/* ── Notifications ── */}
       <NotificationSettings />
       {/* ── Garmin ── */}
-      <GarminSettings />
+      {!notOwner && <GarminSettings />}
       {/* ── Your data ── */}
       <Card>
         <h2 style={titleStyle}>Your data</h2>
@@ -571,9 +594,9 @@ export function Settings() {
         </div>
       </Card>
 
-      <Modal open={addPeriod !== null} onClose={() => setAddPeriod(null)} title={addPeriod ? `Add ${PERIOD_NOUN[addPeriod]} goal` : ''}>
+      <Modal open={addPeriod !== null} onClose={() => setAddPeriod(null)} title="New goal">
         {addPeriod && (
-          <NewGoalForm period={addPeriod} feeders={feeders} onCreate={handleCreate} onCancel={() => setAddPeriod(null)} />
+          <AddGoalFlow period={addPeriod} feeders={feeders} onCreate={handleCreate} onDone={handleAddDone} onCancel={() => setAddPeriod(null)} />
         )}
       </Modal>
     </main>
@@ -638,33 +661,95 @@ function VisibilityList({ rows, hidden, onToggle }: {
 
 // ── Custom goal list + editor ─────────────────────────────────────────────────
 
-function CustomGoalList({ period, goals, feeders, onChange }: {
-  period: GoalPeriod
+function CustomGoalList({ title, goals, feeders, onChange, hidden, onToggleHidden, emptyText }: {
+  title?: string
   goals: CustomGoal[]
   feeders: CustomGoal[]
   onChange: (id: number, patch: CustomGoalInput) => void
+  hidden: Set<string>
+  onToggleHidden: (id: string) => void
+  emptyText?: string
 }) {
-  if (goals.length === 0) return null
+  if (goals.length === 0) {
+    return emptyText ? <p style={{ ...mutedXs, fontSize: 'var(--text-sm)', margin: '0 0 var(--space-3)' }}>{emptyText}</p> : null
+  }
   return (
-    <div style={{ marginTop: 'var(--space-5)', display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-      <div style={{ ...labelStyle, fontWeight: 700 }}>Your {PERIOD_NOUN[period]} goals</div>
+    <div style={{ marginTop: title ? 'var(--space-5)' : 0, marginBottom: 'var(--space-3)', display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+      {title && <div style={{ ...labelStyle, fontWeight: 700 }}>{title}</div>}
       {goals.map((g) => (
-        <GoalEditor key={g.id} goal={g} feeders={feeders} onChange={(patch) => onChange(g.id, patch)} />
+        <GoalRow
+          key={g.id} goal={g} feeders={feeders} onChange={(patch) => onChange(g.id, patch)}
+          shown={!hidden.has(`custom:${g.id}`)} onToggleShown={() => onToggleHidden(`custom:${g.id}`)}
+        />
       ))}
     </div>
   )
 }
-
-function GoalEditor({ goal, feeders, onChange }: {
+const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+/** One line about a goal: how often, what it asks for, and whether it has a reminder. */
+function goalSummary(g: CustomGoal, shown: boolean): string {
+  const n = (v: number) => String(Math.round(v * 10) / 10)
+  const unit = g.unit ? ` ${g.unit}` : ''
+  const what =
+    g.input_type === 'quit' ? `${n(g.target)} day goal`
+    : g.input_type === 'mood' ? 'Mood'
+    : g.input_type === 'weight' ? `${g.direction === 'below' ? 'Lose to' : 'Gain to'} ${n(g.target)} kg`
+    : g.input_type === 'toggle' ? `${n(g.target)} ${g.period === 'day' ? 'done' : 'days done'}`
+    : `${g.direction === 'below' ? 'Under ' : ''}${n(g.target)}${unit}`
+  const when = g.input_type === 'quit' || g.input_type === 'mood' || g.input_type === 'weight' ? '' : `${PERIOD_NOUN[g.period][0].toUpperCase()}${PERIOD_NOUN[g.period].slice(1)} · `
+  const parts = [`${when}${what}`]
+  if (g.fed_by_id !== null) parts.push('added up from a shorter goal')
+  if (g.remind_time) parts.push(`reminder ${g.remind_time}${g.period === 'day' && g.remind_days ? ` (${g.remind_days.split(',').map((d) => DAYS_SHORT[Number(d)]).join(' ')})` : ''}`)
+  if (!shown) parts.push('hidden')
+  return parts.join(' · ')
+}
+/** A goal as one line. Tap it to open it for editing. */
+function GoalRow({ goal, feeders, onChange, shown, onToggleShown }: {
   goal: CustomGoal
   feeders: CustomGoal[]
   onChange: (patch: CustomGoalInput) => void
+  shown: boolean
+  onToggleShown: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div style={{ border: '1px solid var(--color-border)', borderRadius: 'var(--radius-lg)', overflow: 'hidden' }}>
+      <button
+        type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open}
+        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, width: '100%', padding: '12px 14px', border: 0, background: 'none', textAlign: 'left', cursor: 'pointer', fontFamily: 'var(--font-sans)', color: 'var(--color-text-primary)' }}
+      >
+        <span style={{ minWidth: 0 }}>
+          <span style={{ display: 'block', fontSize: 'var(--text-base)', fontWeight: 600, overflowWrap: 'anywhere' }}>{goal.label || 'Untitled goal'}</span>
+          <span style={{ display: 'block', ...mutedXs, marginTop: 2 }}>{goalSummary(goal, shown)}</span>
+        </span>
+        <span aria-hidden style={{ color: 'var(--color-text-muted)', flexShrink: 0, transform: open ? 'rotate(180deg)' : 'none', transition: 'transform var(--transition-fast)' }}>▾</span>
+      </button>
+      {open && (
+        <div style={{ padding: '0 14px 14px' }}>
+          <GoalEditor goal={goal} feeders={feeders} onChange={onChange} shown={shown} onToggleShown={onToggleShown} />
+        </div>
+      )}
+    </div>
+  )
+}
+const PERIOD_RANK: Record<GoalPeriod, number> = { day: 0, week: 1, month: 2, year: 3 }
+
+function GoalEditor({ goal, feeders, onChange, shown, onToggleShown }: {
+  goal: CustomGoal
+  feeders: CustomGoal[]
+  onChange: (patch: CustomGoalInput) => void
+  shown: boolean
+  onToggleShown: () => void
 }) {
   const isYear = goal.period === 'year'
-  const fed = isYear && goal.fed_by_id !== null
-
+  const fed = goal.fed_by_id !== null
+  // A goal can be filled in by goals with a shorter period
+  const shorter = feeders.filter((f) => PERIOD_RANK[f.period] < PERIOD_RANK[goal.period] && f.id !== goal.id)
+  // Quit, mood and body weight goals have their own cards and are tracked day by day
+  const special = goal.input_type === 'quit' || goal.input_type === 'mood' || goal.input_type === 'weight'
+  const adds = !special && !fed // counter, yes/no and amount goals
   return (
-    <div style={editorBox}>
+    <div style={{ ...editorBox, border: 0, padding: 0, backgroundColor: 'transparent' }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         <input
           type="text"
@@ -676,15 +761,37 @@ function GoalEditor({ goal, feeders, onChange }: {
           onBlur={focusOut}
         />
       </div>
-
-      <div style={fieldGrid}>
-        <Field label="Target"><NumInput value={goal.target} onChange={(n) => n !== null && n > 0 && onChange({ target: n })} /></Field>
-        <Field label="Unit">
-          <input type="text" value={goal.unit} maxLength={20} onChange={(e) => onChange({ unit: e.target.value })} style={inputStyle} onFocus={focusIn} onBlur={focusOut} />
+      {goal.input_type !== 'mood' && (
+        <div style={fieldGrid}>
+          <Field label={goal.input_type === 'quit' ? 'Goal (days)' : goal.input_type === 'weight' ? 'Target weight (kg)' : 'Target'}>
+            <NumInput value={goal.target} onChange={(n) => n !== null && n > 0 && onChange({ target: n })} />
+          </Field>
+          {!special && (
+            <Field label="Unit">
+              <input type="text" value={goal.unit} maxLength={20} onChange={(e) => onChange({ unit: e.target.value })} style={inputStyle} onFocus={focusIn} onBlur={focusOut} />
+            </Field>
+          )}
+        </div>
+      )}
+      {goal.input_type === 'quit' && (
+        <Field label="I stopped on">
+          <input
+            type="date" value={goal.quit_since ?? ''} max={new Date().toISOString().slice(0, 10)}
+            onChange={(e) => e.target.value && onChange({ quit_since: e.target.value })}
+            style={inputStyle} onFocus={focusIn} onBlur={focusOut}
+          />
         </Field>
-      </div>
-
-      {!fed && (
+      )}
+      {goal.input_type === 'weight' && (
+        <Field label="I want to">
+          <Chips<GoalDirection>
+            value={goal.direction}
+            onChange={(v) => onChange({ direction: v })}
+            options={[{ value: 'below', label: 'Lose weight' }, { value: 'above', label: 'Gain weight' }]}
+          />
+        </Field>
+      )}
+      {adds && (
         <Field label="Logged as">
           <Chips<GoalInputType>
             value={goal.input_type}
@@ -697,172 +804,78 @@ function GoalEditor({ goal, feeders, onChange }: {
           />
         </Field>
       )}
-
-      {!fed && goal.input_type === 'counter' && (
+      {adds && goal.input_type === 'counter' && (
         <Field label="Amount per tap">
           <NumInput value={goal.step} onChange={(n) => n !== null && n > 0 && onChange({ step: n })} />
         </Field>
       )}
-
-      <Field label="Goal type">
-        <Chips<GoalDirection>
-          value={goal.direction}
-          onChange={(v) => onChange({ direction: v })}
-          options={[
-            { value: 'above', label: 'Reach at least' },
-            { value: 'below', label: 'Stay under' },
-          ]}
-        />
-      </Field>
-
-      <Field label="Shown as">
-        <Chips<GoalDisplay>
-          value={goal.display}
-          onChange={(v) => onChange({ display: v })}
-          options={[
-            { value: 'ring',   label: 'Ring' },
-            { value: 'bar',    label: 'Bar' },
-            { value: 'number', label: 'Number' },
-          ]}
-        />
-      </Field>
-
-      {goal.period === 'day' && (
+      {adds && goal.input_type !== 'toggle' && (
+        <Field label="Goal type">
+          <Chips<GoalDirection>
+            value={goal.direction}
+            onChange={(v) => onChange({ direction: v })}
+            options={[
+              { value: 'above', label: 'Reach at least' },
+              { value: 'below', label: 'Stay under' },
+            ]}
+          />
+        </Field>
+      )}
+      {adds && (
+        <Field label="Shown as">
+          <Chips<GoalDisplay>
+            value={goal.display}
+            onChange={(v) => onChange({ display: v })}
+            options={[
+              { value: 'ring',   label: 'Ring' },
+              { value: 'bar',    label: 'Bar' },
+              { value: 'number', label: 'Number' },
+            ]}
+          />
+        </Field>
+      )}
+      {goal.period === 'day' && !special && (
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--text-sm)', cursor: 'pointer' }}>
           <input type="checkbox" checked={goal.rollup} onChange={(e) => onChange({ rollup: e.target.checked })} />
           Show the weekly total on the Week page
         </label>
       )}
-
-      {isYear && (
-        <>
-          <Field label="Fed by">
-            <select
-              value={goal.fed_by_id ?? ''}
-              onChange={(e) => onChange({ fed_by_id: e.target.value === '' ? null : Number(e.target.value) })}
-              style={inputStyle}
-            >
-              <option value="">Manual (log it on the Month page)</option>
-              {feeders.map((f) => (
-                <option key={f.id} value={f.id}>{f.label} ({PERIOD_NOUN[f.period]})</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Quarter targets (optional)">
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
-              {(['q1', 'q2', 'q3', 'q4'] as const).map((q) => (
-                <NumInput key={q} value={goal[q]} allowEmpty placeholder={q.toUpperCase()} onChange={(n) => onChange({ [q]: n })} />
-              ))}
-            </div>
-          </Field>
-        </>
-      )}
-    </div>
-  )
-}
-
-// ── Add goal form (in modal) ──────────────────────────────────────────────────
-
-function NewGoalForm({ period, feeders, onCreate, onCancel }: {
-  period: GoalPeriod
-  feeders: CustomGoal[]
-  onCreate: (input: CustomGoalInput & { period: GoalPeriod; label: string; target: number }) => Promise<void>
-  onCancel: () => void
-}) {
-  const [label, setLabel] = useState('')
-  const [unit, setUnit] = useState('')
-  const [target, setTarget] = useState('1')
-  const [inputType, setInputType] = useState<GoalInputType>('counter')
-  const [step, setStep] = useState('1')
-  const [fedBy, setFedBy] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [failed, setFailed] = useState(false)
-
-  const targetNum = parseFloat(target)
-  const stepNum = parseFloat(step)
-  const canSave = label.trim() !== '' && targetNum > 0 && (inputType !== 'counter' || stepNum > 0)
-  const fedGoal = period === 'year' && fedBy !== ''
-
-  async function submit() {
-    if (!canSave || saving) return
-    setSaving(true)
-    setFailed(false)
-    try {
-      await onCreate({
-        period,
-        label: label.trim(),
-        unit: unit.trim(),
-        target: targetNum,
-        ...(fedGoal ? { fed_by_id: Number(fedBy) } : { input_type: inputType, step: inputType === 'counter' ? stepNum : 1 }),
-      })
-    } catch {
-      setFailed(true)
-      setSaving(false)
-    }
-  }
-
-  return (
-    <>
-      <input
-        type="text" value={label} autoFocus placeholder="Goal name, e.g. Stretching"
-        onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()}
-        style={inputStyle} onFocus={focusIn} onBlur={focusOut}
-      />
-      <div style={fieldGrid}>
-        <Field label={`Target per ${period === 'day' ? 'day' : period === 'week' ? 'week' : 'year'}`}>
-          <input type="number" value={target} min={0} onChange={(e) => setTarget(e.target.value)} style={inputStyle} onFocus={focusIn} onBlur={focusOut} />
-        </Field>
-        <Field label="Unit (optional)">
-          <input type="text" value={unit} maxLength={20} placeholder="min, pages…" onChange={(e) => setUnit(e.target.value)} style={inputStyle} onFocus={focusIn} onBlur={focusOut} />
-        </Field>
-      </div>
-
-      {period === 'year' && (
-        <Field label="Fed by">
-          <select value={fedBy} onChange={(e) => setFedBy(e.target.value)} style={inputStyle}>
-            <option value="">Manual (log it on the Month page)</option>
-            {feeders.map((f) => (
+      {goal.period !== 'day' && !special && (shorter.length > 0 || fed) && (
+        <Field label="Filled in by">
+          <select
+            value={goal.fed_by_id ?? ''}
+            onChange={(e) => onChange({ fed_by_id: e.target.value === '' ? null : Number(e.target.value) })}
+            style={inputStyle}
+          >
+            <option value="">Nothing, I log it myself</option>
+            {shorter.map((f) => (
               <option key={f.id} value={f.id}>{f.label} ({PERIOD_NOUN[f.period]})</option>
             ))}
           </select>
         </Field>
       )}
-
-      {!fedGoal && (
-        <Field label="Logged as">
-          <Chips<GoalInputType>
-            value={inputType}
-            onChange={setInputType}
-            options={[
-              { value: 'counter', label: 'Counter' },
-              { value: 'toggle',  label: 'Yes / no' },
-              { value: 'value',   label: 'Type a value' },
-            ]}
-          />
+      {isYear && (
+        <Field label="Quarter targets (optional)">
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+            {(['q1', 'q2', 'q3', 'q4'] as const).map((q) => (
+              <NumInput key={q} value={goal[q]} allowEmpty placeholder={q.toUpperCase()} onChange={(n) => onChange({ [q]: n })} />
+            ))}
+          </div>
         </Field>
       )}
-
-      {!fedGoal && inputType === 'counter' && (
-        <Field label="Amount per tap">
-          <input type="number" value={step} min={0} onChange={(e) => setStep(e.target.value)} style={inputStyle} onFocus={focusIn} onBlur={focusOut} />
-        </Field>
-      )}
-
-      {failed && <p style={{ ...savedStyle, color: 'var(--color-warning)', margin: 0 }}>Couldn't add the goal. Try again.</p>}
-
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-        <button onClick={onCancel} disabled={saving} style={btnGoldOutline}>Cancel</button>
-        <button
-          onClick={submit}
-          disabled={!canSave || saving}
-          style={{ ...btnGold, opacity: canSave && !saving ? 1 : 0.5, cursor: canSave && !saving ? 'pointer' : 'not-allowed' }}
-        >
-          {saving ? 'Adding…' : 'Add goal'}
-        </button>
-      </div>
-    </>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--text-sm)', cursor: 'pointer' }}>
+        <input type="checkbox" checked={shown} onChange={onToggleShown} />
+        Show on the dashboard
+      </label>
+      <ReminderFields
+        period={goal.period}
+        value={{ time: goal.remind_time ?? null, days: goal.remind_days ?? null }}
+        onChange={(r) => onChange({ remind_time: r.time, remind_days: r.days })}
+      />
+    </div>
   )
 }
+// ── Add goal form (in modal) ──────────────────────────────────────────────────
 
 // ── Small form pieces ─────────────────────────────────────────────────────────
 

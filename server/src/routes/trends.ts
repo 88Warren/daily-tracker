@@ -99,8 +99,20 @@ router.get('/', (req: Request, res: Response) => {
     ORDER BY date, id
   `).all(start, end) as Array<{ date: string; km: number; minutes: number; value: number }>
 
+  // What this account has ever logged, so a new account can leave out charts it has no data for
+  const any = (sql: string) => !!db.prepare(sql).get()
+  const has = {
+    workouts: any('SELECT 1 FROM workout_sets LIMIT 1') || any('SELECT 1 FROM workout_days LIMIT 1'),
+    weight: any('SELECT 1 FROM body_metrics WHERE weight_kg IS NOT NULL LIMIT 1'),
+    body_fat: any('SELECT 1 FROM body_metrics WHERE body_fat_pct IS NOT NULL LIMIT 1'),
+    lifts: any('SELECT 1 FROM workout_sets WHERE kg IS NOT NULL LIMIT 1'),
+    alcohol: any('SELECT 1 FROM drink_entries LIMIT 1') || any("SELECT 1 FROM habit_logs WHERE habit_key = 'drink_free' LIMIT 1"),
+    distance: any('SELECT 1 FROM activity_entries LIMIT 1'),
+    five_k: any(`SELECT 1 FROM activity_entries WHERE type = 'Run' AND minutes > 0 AND km >= ${FIVE_K_MIN_KM} AND km <= ${FIVE_K_MAX_KM} LIMIT 1`),
+  }
   res.json({
     start,
+    has,
     end,
     summary: {
       total_units:     totalUnits.total,

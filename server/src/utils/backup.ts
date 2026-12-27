@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3'
 import fs from 'fs'
 import path from 'path'
-import { getDb, getDbDir } from '../db/database'
+import { getDb, getDbDir, getRequestUserId } from '../db/database'
 
 const BACKUP_FILE = 'tracker-backup.db'
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -14,8 +14,12 @@ export interface BackupInfo {
   size_bytes: number
 }
 
+/** The owner's backup, or the signed-in user's own one. A user can never touch another person's backup. */
 export function backupPath(): string {
-  return path.join(getDbDir(), 'backups', BACKUP_FILE)
+  const userId = getRequestUserId()
+  return userId === null
+    ? path.join(getDbDir(), 'backups', BACKUP_FILE)
+    : path.join(getDbDir(), 'backups', 'users', String(userId), BACKUP_FILE)
 }
 
 export function getBackupInfo(): BackupInfo {
@@ -27,7 +31,7 @@ export function getBackupInfo(): BackupInfo {
   }
 }
 
-let running: Promise<BackupInfo> | null = null
+const running = new Map<string, Promise<BackupInfo>>()
 
 /**
  * Writes a consistent copy of the live database over the one backup file.
@@ -35,9 +39,10 @@ let running: Promise<BackupInfo> | null = null
  * damaged backup never replaces the last good one. Safe to run while the app is in use.
  */
 export function runBackup(): Promise<BackupInfo> {
-  if (running) return running
-  running = (async () => {
-    const dest = backupPath()
+  const dest = backupPath()
+  const inProgress = running.get(dest)
+  if (inProgress) return inProgress
+  const job = (async () => {
     const tmp = dest + '.tmp'
     fs.mkdirSync(path.dirname(dest), { recursive: true })
     fs.rmSync(tmp, { force: true })
@@ -59,8 +64,9 @@ export function runBackup(): Promise<BackupInfo> {
       throw e
     }
     return getBackupInfo()
-  })().finally(() => { running = null })
-  return running
+  })().finally(() => { running.delete(dest) })
+  running.set(dest, job)
+  return job
 }
 
 /** Backs up once a day: now if there is no backup or it is over a day old, then checks every hour. */

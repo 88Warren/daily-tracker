@@ -17,6 +17,7 @@ export const IMPORT_KINDS = [
   'workout_sets',
   'meals_and_recipes',
   'year_in_review',
+  'custom_goals',
 ] as const
 export type ImportKind = (typeof IMPORT_KINDS)[number]
 
@@ -32,6 +33,7 @@ export const KIND_COLUMNS: Record<ImportKind, string[]> = {
   workout_sets: ['date', 'exercise', 'kg?', 'reps'],
   meals_and_recipes: ['type?', 'name', 'servings?', 'ingredient?', 'amount?', 'unit?', 'kcal?', 'protein_g?', 'method?', 'link?'],
   year_in_review: ['year', 'service', 'field', 'value'],
+  custom_goals: ['date', 'goal', 'value?'],
 }
 
 // Kinds whose value columns are all optional still need at least one of them
@@ -73,6 +75,7 @@ const ALIASES: Record<string, string[]> = {
   service: ['service', 'app'],
   field: ['field', 'stat'],
   value: ['value'],
+  goal: ['goal', 'goalname', 'label'],
 }
 
 const normHeader = (h: string) => h.toLowerCase().replace(/[\s_()\-.]/g, '')
@@ -345,6 +348,25 @@ export function parseDates(kind: 'drink_free_days' | 'weights_sessions', text: s
   return { records: [...records].sort(), warnings: problems.list(table.notes) }
 }
 
+export interface CustomGoalLogRow { date: string; goal: string; value: number }
+/** Your own goals: one row per goal per day. A blank value means done once (1). The export's custom_goal_logs.csv reads back as is. */
+export function parseCustomGoals(text: string): Parsed<CustomGoalLogRow> {
+  const byKey = new Map<string, CustomGoalLogRow>()
+  const problems = new Problems()
+  const table = readTable('custom_goals', text)
+  for (const row of table.rows) {
+    const { line, get } = row
+    const date = needDate(row, problems)
+    if (!date) continue
+    const goal = get('goal')
+    if (!goal) { problems.add('no goal name', line); continue }
+    const parsed = parseNumber(get('value'))
+    if (parsed !== null && (!Number.isFinite(parsed) || parsed < 0)) { problems.add('value is not a number of 0 or more', line); continue }
+    // The same goal twice on one day: the later row wins
+    byKey.set(`${goal.toLowerCase()}|${date}`, { date, goal, value: parsed ?? 1 })
+  }
+  return { records: [...byKey.values()], warnings: problems.list(table.notes) }
+}
 export function parseDrinks(text: string): Parsed<DrinkRow> {
   const records: DrinkRow[] = []
   const problems = new Problems()

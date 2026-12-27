@@ -3,9 +3,10 @@ import { format } from 'date-fns'
 import { Card } from './Card'
 import { ProgressRing, RING_SIZE, RING_STROKE } from './ProgressRing'
 import type { CardItem } from './CardGrid'
-import { getCustomGoals, logCustomGoal } from '../api/customGoals'
+import { getCustomGoals, logCustomGoal, resetQuitGoal } from '../api/customGoals'
+import { logMetric } from '../api/metrics'
 import { btnGold, btnGoldOutline, cardTitle } from '../styles/buttons'
-import type { CustomGoal, GoalDisplay } from '../types'
+import type { CustomGoal, GoalDirection, GoalDisplay } from '../types'
 
 const round1 = (n: number) => Math.round(n * 10) / 10
 
@@ -34,47 +35,67 @@ export function useCustomGoals() {
     }
   }
 
-  return { goals, pending, log }
+  async function reset(id: number) {
+    await resetQuitGoal(id)
+    await load()
+  }
+  async function logWeight(kg: number) {
+    await logMetric({ date, weight_kg: kg })
+    await load()
+  }
+  return { goals, pending, log, reset, logWeight }
 }
 
 // ── Visual (ring / bar / number) ──────────────────────────────────────────────
-
-function GoalVisual({ display, value, target, unit }: {
+/** For a stay-under goal: how much is left, or how far over the limit you are. */
+function limitText(value: number, target: number, unit: string): { text: string; over: boolean } {
+  const u = unit ? ` ${unit}` : ''
+  return value > target
+    ? { text: `Over by ${round1(value - target)}${u}`, over: true }
+    : { text: `${round1(target - value)}${u} left`, over: false }
+}
+function GoalVisual({ display, value, target, unit, direction = 'above' }: {
   display: GoalDisplay
   value: number
   target: number
   unit: string
+  direction?: GoalDirection
 }) {
   const shown = round1(value)
-
+  const limit = direction === 'below' ? limitText(value, target, unit) : null
+  const note = limit && (
+    <div style={{ textAlign: 'center', fontSize: 'var(--text-xs)', marginTop: 4, color: limit.over ? 'var(--color-warning)' : 'var(--color-text-muted)', fontWeight: limit.over ? 600 : 400 }}>
+      {limit.text}
+    </div>
+  )
   if (display === 'ring') {
     return (
-      <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14 }}>
-        <ProgressRing value={shown} max={target} size={RING_SIZE} strokeWidth={RING_STROKE} />
+      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', marginBottom: 14 }}>
+        <div style={{ display: 'flex', justifyContent: 'center' }}>
+          <ProgressRing value={shown} max={target} size={RING_SIZE} strokeWidth={RING_STROKE} over={!!limit?.over} />
+        </div>
+        {note}
       </div>
     )
   }
-
   const text = (
     <div style={{ display: 'flex', alignItems: 'baseline', gap: 4, fontVariantNumeric: 'tabular-nums' }}>
-      <span style={{ fontSize: 'var(--text-2xl)', fontWeight: 700, lineHeight: 1 }}>{shown}</span>
-      <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>/ {target}{unit ? ` ${unit}` : ''}</span>
+      <span style={{ fontSize: 'var(--text-2xl)', fontWeight: 700, lineHeight: 1, color: limit?.over ? 'var(--color-warning)' : undefined }}>{shown}</span>
+      <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>{direction === 'below' ? 'limit' : '/'} {target}{unit ? ` ${unit}` : ''}</span>
     </div>
   )
-
-  if (display === 'number') return <div style={{ padding: '8px 0 14px' }}>{text}</div>
-
+  if (display === 'number') return <div style={{ padding: '8px 0 14px' }}>{text}{limit && <div style={{ fontSize: 'var(--text-xs)', marginTop: 4, color: limit.over ? 'var(--color-warning)' : 'var(--color-text-muted)' }}>{limit.text}</div>}</div>
   const pct = Math.min(100, (value / target) * 100)
   return (
     <div style={{ padding: '8px 0 14px' }}>
       <div style={{ marginBottom: 8 }}>{text}</div>
       <div style={{ height: 6, borderRadius: 3, backgroundColor: 'var(--color-border)', overflow: 'hidden' }}>
-        <div style={{ height: '100%', width: `${pct}%`, backgroundColor: 'var(--color-accent)', borderRadius: 3, transition: 'width var(--transition-fast)' }} />
+        <div style={{ height: '100%', width: `${pct}%`, backgroundColor: limit?.over ? 'var(--color-warning)' : 'var(--color-accent)', borderRadius: 3, transition: 'width var(--transition-fast)' }} />
       </div>
+      {limit && <div style={{ fontSize: 'var(--text-xs)', marginTop: 6, color: limit.over ? 'var(--color-warning)' : 'var(--color-text-muted)' }}>{limit.text}</div>}
     </div>
   )
 }
-
 // ── Controls (counter / toggle / value) ───────────────────────────────────────
 
 function GoalControls({ goal, pending, onLog }: {
@@ -151,7 +172,7 @@ function GoalControls({ goal, pending, onLog }: {
 
 // ── Card ──────────────────────────────────────────────────────────────────────
 
-function GoalCard({ title, subtitle, display, value, target, unit, controls, pending }: {
+function GoalCard({ title, subtitle, display, value, target, unit, controls, pending, direction }: {
   title: string
   subtitle?: string
   display: GoalDisplay
@@ -160,6 +181,7 @@ function GoalCard({ title, subtitle, display, value, target, unit, controls, pen
   unit: string
   controls?: React.ReactNode
   pending?: boolean
+  direction?: GoalDirection
 }) {
   return (
     <Card style={{ opacity: pending ? 0.65 : 1, transition: 'opacity var(--transition-fast)' }}>
@@ -169,7 +191,7 @@ function GoalCard({ title, subtitle, display, value, target, unit, controls, pen
           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginTop: 2 }}>{subtitle}</div>
         )}
       </div>
-      <GoalVisual display={display} value={value} target={target} unit={unit} />
+      <GoalVisual display={display} value={value} target={target} unit={unit} direction={direction} />
       {controls}
     </Card>
   )
@@ -191,6 +213,7 @@ function loggableCard(g: CustomGoal, c: CustomGoalsState, value: number, target:
         value={value}
         target={target}
         unit={g.unit}
+        direction={g.direction}
         pending={isPending}
         controls={<GoalControls goal={g} pending={isPending} onLog={(p) => c.log(g.id, p)} />}
       />
@@ -198,15 +221,159 @@ function loggableCard(g: CustomGoal, c: CustomGoalsState, value: number, target:
   }
 }
 
+// ── Quit, mood and body weight cards ──────────────────────────────────────────
+const MOODS = [
+  { value: 1, face: '😞', name: 'Awful' },
+  { value: 2, face: '😕', name: 'Bad' },
+  { value: 3, face: '😐', name: 'Okay' },
+  { value: 4, face: '🙂', name: 'Good' },
+  { value: 5, face: '😄', name: 'Great' },
+]
+
+function MoodCard({ goal, pending, onLog }: { goal: CustomGoal; pending: boolean; onLog: (value: number) => void }) {
+  const chosen = goal.today_value
+  return (
+    <Card style={{ opacity: pending ? 0.65 : 1, transition: 'opacity var(--transition-fast)' }}>
+      <div style={{ padding: '10px 0 12px' }}>
+        <div style={cardTitle}>{goal.label}</div>
+        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginTop: 2 }}>
+          {chosen > 0 ? `Today: ${MOODS[chosen - 1]?.name ?? ''}` : 'How are you today?'}
+        </div>
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between' }}>
+        {MOODS.map((m) => (
+          <button
+            key={m.value}
+            onClick={() => onLog(chosen === m.value ? 0 : m.value)}
+            disabled={pending}
+            aria-label={`${m.name}, ${m.value} of 5`}
+            aria-pressed={chosen === m.value}
+            style={{
+              flex: '1 1 0', minWidth: 0, fontSize: '1.4rem', lineHeight: 1, padding: '8px 0', borderRadius: 'var(--radius-lg)', cursor: pending ? 'not-allowed' : 'pointer',
+              border: chosen === m.value ? '2px solid var(--color-accent)' : '1px solid var(--color-border)',
+              backgroundColor: chosen === m.value ? 'var(--color-accent-light)' : 'transparent',
+              opacity: chosen && chosen !== m.value ? 0.45 : 1,
+            }}
+          >
+            {m.face}
+          </button>
+        ))}
+      </div>
+    </Card>
+  )
+}
+
+function QuitCard({ goal, onReset }: { goal: CustomGoal; onReset: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false)
+  const days = goal.quit_days ?? 0
+  const best = goal.best_days ?? days
+  async function slip() {
+    if (!window.confirm(`Start again from today? Your best run, ${best} ${best === 1 ? 'day' : 'days'}, is kept.`)) return
+    setBusy(true)
+    try { await onReset() } finally { setBusy(false) }
+  }
+  return (
+    <Card style={{ opacity: busy ? 0.65 : 1 }}>
+      <div style={{ padding: '10px 0 12px' }}>
+        <div style={cardTitle}>{goal.label}</div>
+        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginTop: 2 }}>
+          {days === 1 ? 'day' : 'days'} since you stopped
+        </div>
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 6 }}>
+        <ProgressRing value={days} max={goal.target} size={RING_SIZE} strokeWidth={RING_STROKE} />
+      </div>
+      <div style={{ textAlign: 'center', fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginBottom: 12 }}>
+        Best run {best} {best === 1 ? 'day' : 'days'}
+      </div>
+      <button onClick={slip} disabled={busy} style={{ ...btnGoldOutline, cursor: busy ? 'not-allowed' : 'pointer' }}>I slipped</button>
+    </Card>
+  )
+}
+
+function WeightCard({ goal, onLog }: { goal: CustomGoal; onLog: (kg: number) => Promise<void> }) {
+  const [input, setInput] = useState('')
+  const [busy, setBusy] = useState(false)
+  const latest = goal.latest_weight ?? null
+  const start = goal.start_value ?? latest
+  const kg = parseFloat(input)
+  const valid = !isNaN(kg) && kg >= 20 && kg <= 400
+  // 0 at the starting weight, 1 at the target, whichever way the weight needs to move
+  const progress = latest !== null && start !== null && start !== goal.target
+    ? Math.max(0, Math.min(1, (start - latest) / (start - goal.target)))
+    : 0
+  const reached = latest !== null && (goal.direction === 'below' ? latest <= goal.target : latest >= goal.target)
+  const away = latest === null ? null : round1(Math.abs(latest - goal.target))
+  async function save() {
+    if (!valid || busy) return
+    setBusy(true)
+    try { await onLog(kg); setInput('') } finally { setBusy(false) }
+  }
+  return (
+    <Card style={{ opacity: busy ? 0.65 : 1 }}>
+      <div style={{ padding: '10px 0 8px' }}>
+        <div style={cardTitle}>{goal.label}</div>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 4, fontVariantNumeric: 'tabular-nums' }}>
+        <span style={{ fontSize: 'var(--text-2xl)', fontWeight: 700, lineHeight: 1 }}>{latest ?? '–'}</span>
+        <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>kg now · goal {goal.target} kg</span>
+      </div>
+      <div style={{ height: 6, borderRadius: 3, backgroundColor: 'var(--color-border)', overflow: 'hidden', margin: '10px 0 6px' }}>
+        <div style={{ height: '100%', width: `${progress * 100}%`, backgroundColor: 'var(--color-accent)', borderRadius: 3, transition: 'width var(--transition-fast)' }} />
+      </div>
+      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginBottom: 12 }}>
+        {latest === null ? 'Log your weight to start' : reached ? 'Goal reached' : `${away} kg to go`}
+      </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <input
+          type="number" inputMode="decimal" step="0.1" value={input} placeholder="Today, kg" aria-label="Weight in kg"
+          onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()}
+          style={{ ...inputStyle, minWidth: 0 }}
+        />
+        <button onClick={save} disabled={!valid || busy} style={{ ...btnGold, width: 'auto', padding: '10px 14px', opacity: valid && !busy ? 1 : 0.5 }}>Save</button>
+      </div>
+    </Card>
+  )
+}
+
+function specialCard(g: CustomGoal, c: CustomGoalsState): CardItem | null {
+  if (g.input_type === 'mood') {
+    return { id: customId(g), node: <MoodCard goal={g} pending={c.pending.has(g.id)} onLog={(v) => c.log(g.id, { value: v })} /> }
+  }
+  if (g.input_type === 'quit') return { id: customId(g), node: <QuitCard goal={g} onReset={() => c.reset(g.id)} /> }
+  if (g.input_type === 'weight') return { id: customId(g), node: <WeightCard goal={g} onLog={c.logWeight} /> }
+  return null
+}
+
+/** A goal filled in by a shorter goal (a weekly one by a daily one): it shows the total and is logged on the shorter goal. */
+function fedCard(g: CustomGoal, subtitle?: string): CardItem {
+  return {
+    id: customId(g),
+    node: (
+      <GoalCard
+        title={g.label}
+        subtitle={[subtitle, `from ${g.fed_by_label ?? 'another goal'}`].filter(Boolean).join(', ')}
+        display={g.display}
+        value={g.current}
+        target={g.target}
+        unit={g.unit}
+        direction={g.direction}
+      />
+    ),
+  }
+}
+
 /** Today: your daily goals, which you log here. */
 export function customDayItems(c: CustomGoalsState): CardItem[] {
-  return c.goals.filter((g) => g.period === 'day').map((g) => loggableCard(g, c, g.current, g.target))
+  return c.goals.filter((g) => g.period === 'day').map((g) => specialCard(g, c) ?? loggableCard(g, c, g.current, g.target))
 }
 
 /** Week: daily goals shown as a weekly total, then weekly goals you log here. */
 export function customWeekItems(c: CustomGoalsState): CardItem[] {
+  // A daily goal that fills in a weekly goal is already counted on that weekly card
+  const feeds = new Set(c.goals.map((g) => g.fed_by_id).filter((id): id is number => id !== null))
   const rolledUp: CardItem[] = c.goals
-    .filter((g) => g.period === 'day' && g.rollup)
+    .filter((g) => g.period === 'day' && g.rollup && !feeds.has(g.id))
     .map((g) => ({
       id: customId(g),
       node: (
@@ -217,16 +384,18 @@ export function customWeekItems(c: CustomGoalsState): CardItem[] {
           value={g.week_total ?? 0}
           target={g.week_target ?? g.target * 7}
           unit={g.unit}
+          direction={g.direction}
         />
       ),
     }))
-  const weekly = c.goals.filter((g) => g.period === 'week').map((g) => loggableCard(g, c, g.current, g.target))
+  const weekly = c.goals.filter((g) => g.period === 'week').map((g) => (g.fed_by_id !== null ? fedCard(g) : loggableCard(g, c, g.current, g.target)))
   return [...rolledUp, ...weekly]
 }
 
-/** Month: yearly goals. Manual ones can be logged here; fed ones show this month's amount. */
+/** Month: your monthly goals, which you log here, then yearly goals (manual ones can be logged here; fed ones show this month's amount). */
 export function customMonthItems(c: CustomGoalsState): CardItem[] {
-  return c.goals
+  const monthly = c.goals.filter((g) => g.period === 'month').map((g) => (g.fed_by_id !== null ? fedCard(g, 'This month') : loggableCard(g, c, g.current, g.target, 'This month')))
+  const yearly = c.goals
     .filter((g) => g.period === 'year')
     .map((g) => {
       const month = round1(g.month_total ?? 0)
@@ -246,6 +415,7 @@ export function customMonthItems(c: CustomGoalsState): CardItem[] {
         ),
       }
     })
+  return [...monthly, ...yearly]
 }
 
 const inputStyle: React.CSSProperties = {

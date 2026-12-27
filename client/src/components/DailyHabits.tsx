@@ -40,7 +40,13 @@ export function useDailyHabits(date?: string) {
 
   useEffect(() => {
     getSettings()
-      .then((r) => setTargets({ water_ml: r.settings.water_target, pressups: r.settings.pressups_target }))
+      .then((r) => {
+        // A target that is not set is left out, so a goal stays optional (water has none until you set one)
+        const t: Record<string, number> = {}
+        if (r.settings.water_target != null) t.water_ml = r.settings.water_target
+        if (r.settings.pressups_target != null) t.pressups = r.settings.pressups_target
+        setTargets(t)
+      })
       .catch(() => {})
   }, [])
 
@@ -120,7 +126,8 @@ export function habitItems(h: DailyHabitsState): CardItem[] {
 
 export function CounterCard({ def, target, value, isPending, locked = false, onChange }: {
   def: CounterDef
-  target: number
+  /** No target means no goal: the amount is shown as a number, without a ring. */
+  target?: number
   value: number
   isPending: boolean
   /** The day is saved, so the amount cannot change. */
@@ -135,7 +142,14 @@ export function CounterCard({ def, target, value, isPending, locked = false, onC
       </div>
 
       <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14 }}>
-        <ProgressRing value={value} max={target} size={RING_SIZE} strokeWidth={RING_STROKE} />
+        {target ? (
+          <ProgressRing value={value} max={target} size={RING_SIZE} strokeWidth={RING_STROKE} />
+        ) : (
+          <div style={{ height: RING_SIZE, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+            <span style={{ fontSize: '2rem', fontWeight: 700, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{value}</span>
+            <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)', marginTop: 4 }}>{def.unit}</span>
+          </div>
+        )}
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>

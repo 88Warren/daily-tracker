@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express'
-import { getDb } from '../db/database'
+import { getDb, getRequestUserId } from '../db/database'
 import { publicKey, pushConfigured, sendPush } from '../utils/push'
 import { REMINDERS, REMINDER_KINDS, getPrefs, getTimezone, isValidTimezone } from '../utils/reminders'
 
@@ -22,7 +22,8 @@ function status() {
     public_key: publicKey(),
     timezone: getTimezone(),
     devices: (getDb().prepare('SELECT COUNT(*) AS n FROM push_subscriptions').get() as { n: number }).n,
-    reminders: getPrefs().map((p) => ({ ...p, label: labels.get(p.kind) })),
+    // The built-in reminders (press-ups, food, water...) belong to the original account. Others get reminders for their own goals.
+    reminders: getRequestUserId() === null ? getPrefs().map((p) => ({ ...p, label: labels.get(p.kind) })) : [],
   }
 }
 
@@ -39,7 +40,7 @@ router.put('/', (req: Request, res: Response) => {
     res.status(400).json({ error: 'timezone is not recognised' })
     return
   }
-  if (reminders !== undefined) {
+  if (reminders !== undefined && getRequestUserId() === null) {
     if (!Array.isArray(reminders)) {
       res.status(400).json({ error: 'reminders must be a list' })
       return

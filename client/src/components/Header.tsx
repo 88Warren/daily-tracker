@@ -1,12 +1,14 @@
 import { Link, useLocation } from 'react-router-dom'
 import { LayoutDashboard, Settings, TrendingUp, Dumbbell, UtensilsCrossed } from 'lucide-react'
 import { SettingsButton } from './SettingsButton'
+import { useTrackers } from './TrackersContext'
 
 const pageTitles: Record<string, string> = {
   '/workout':  'Workout',
   '/history':  'History',
   '/food':     'Food',
   '/settings': 'Settings',
+  '/profile':  'Profile',
 }
 
 export function Header() {
@@ -14,13 +16,18 @@ export function Header() {
   const isDashboard = location.pathname === '/'
   const pageTitle = pageTitles[location.pathname]
 
+  const trackers = useTrackers()
   const navItems = [
     { to: '/',         label: 'Today',   Icon: LayoutDashboard },
     { to: '/food',     label: 'Food',    Icon: UtensilsCrossed },
     { to: '/workout',  label: 'Workout', Icon: Dumbbell        },
     { to: '/history',  label: 'History', Icon: TrendingUp      },
     { to: '/settings', label: 'Settings',Icon: Settings        },
-  ]
+  ].filter((item) =>
+    item.to === '/food' ? trackers.food || trackers.water
+    : item.to === '/workout' ? trackers.workouts
+    : true,
+  )
 
   return (
     <>

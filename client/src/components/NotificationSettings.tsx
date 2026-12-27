@@ -115,12 +115,16 @@ export function NotificationSettings() {
   }
 
   const changed = status ? JSON.stringify(draft) !== JSON.stringify(status.reminders) : false
+  // The built-in reminders (press-ups, food, water...) belong to the original account
+  const hasBuiltIn = !status || status.reminders.length > 0
 
   return (
     <Card>
       <h2 style={titleStyle}>Notifications</h2>
       <p style={mutedStyle}>
-        A reminder arrives on your phone at the time you set, only if you have not already logged that thing. Each is sent at most once a day.
+        {hasBuiltIn
+          ? 'A reminder arrives on your phone at the time you set, only if you have not already logged that thing. Each is sent at most once a day.'
+          : 'Turn notifications on here, then add a reminder to any goal (when you add it, or by editing it in Settings). It arrives at the time you choose, and is skipped once the goal is done.'}
       </p>
 
       {loadError ? (
@@ -150,6 +154,8 @@ export function NotificationSettings() {
           </div>
           {message && <p style={{ ...mutedStyle, color: 'var(--color-accent-dark)' }}>{message}</p>}
 
+          {hasBuiltIn && (
+          <>
           <div>
             {draft.map((r) => (
               <div key={r.kind} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', borderTop: '1px solid var(--color-border)' }}>
@@ -178,6 +184,8 @@ export function NotificationSettings() {
           <button onClick={save} disabled={busy || !changed} style={{ ...btnGold, opacity: busy || !changed ? 0.5 : 1, cursor: busy || !changed ? 'not-allowed' : 'pointer' }}>
             {saved ? 'Saved ✓' : 'Save reminders'}
           </button>
+          </>
+          )}
         </>
       )}
     </Card>

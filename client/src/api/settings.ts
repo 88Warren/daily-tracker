@@ -6,7 +6,7 @@ export async function getSettings(): Promise<AppSettingsResponse> {
   return res.data
 }
 
-export async function updateSettings(payload: Partial<AppSettings>): Promise<AppSettingsResponse> {
+export async function updateSettings(payload: { [K in keyof AppSettings]?: AppSettings[K] | null }): Promise<AppSettingsResponse> {
   const res = await api.put<AppSettingsResponse>('/settings', payload)
   return res.data
 }
