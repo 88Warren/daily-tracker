@@ -266,6 +266,9 @@ function initSchema(db: Database.Database): void {
   try { db.exec(`ALTER TABLE books ADD COLUMN author TEXT`) } catch { /* already exists */ }
   // Migrate: add grams_qty column to food_entries if it doesn't exist
   try { db.exec(`ALTER TABLE food_entries ADD COLUMN grams_qty REAL`) } catch { /* already exists */ }
+  // Fat and carbs in grams. Empty means not recorded (entries from before they were tracked), not zero.
+  try { db.exec(`ALTER TABLE food_entries ADD COLUMN fat_g REAL`) } catch { /* already exists */ }
+  try { db.exec(`ALTER TABLE food_entries ADD COLUMN carbs_g REAL`) } catch { /* already exists */ }
   // Rows created by file imports carry a source so a re-import replaces them instead of duplicating
   // A yearly goal of your own can be stopped from a given year on; its logs are kept
   try { db.exec(`ALTER TABLE custom_goals ADD COLUMN stopped_year INTEGER`) } catch { /* already exists */ }
@@ -351,6 +354,10 @@ function initSchema(db: Database.Database): void {
       updated_at        TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `)
+
+  // Fat and carbs per 100 g, when known
+  try { db.exec(`ALTER TABLE scanned_products ADD COLUMN fat_per_100g REAL`) } catch { /* already exists */ }
+  try { db.exec(`ALTER TABLE scanned_products ADD COLUMN carbs_per_100g REAL`) } catch { /* already exists */ }
   // Earlier versions stored grams only, with columns named for per-100g values
   const hasColumn = (table: string, col: string) =>
     (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === col)
@@ -502,6 +509,9 @@ function initSchema(db: Database.Database): void {
       confirmed_at  TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `)
+
+  try { db.exec(`ALTER TABLE food_library ADD COLUMN fat_g REAL`) } catch { /* already exists */ }
+  try { db.exec(`ALTER TABLE food_library ADD COLUMN carbs_g REAL`) } catch { /* already exists */ }
 
   // Seed the library once from existing entries (latest entry per name wins)
   const libraryCount = (db.prepare('SELECT COUNT(*) AS n FROM food_library').get() as { n: number }).n

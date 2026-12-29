@@ -19,6 +19,8 @@ export async function saveProduct(p: {
   name: string
   kcal_per_100g: number
   protein_per_100g: number
+  fat_per_100g?: number | null
+  carbs_per_100g?: number | null
   serving_g?: number | null
 }): Promise<void> {
   await api.post('/barcode', p)

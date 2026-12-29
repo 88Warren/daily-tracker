@@ -68,6 +68,9 @@ export interface FoodEntry {
   name: string
   kcal: number
   protein_g: number
+  /** Grams. Null when not recorded (older entries, or a meal). */
+  fat_g?: number | null
+  carbs_g?: number | null
   grams_qty: number | null
   created_at: string
 }
@@ -84,6 +87,8 @@ export interface FoodLibraryItem {
   name: string
   kcal: number
   protein_g: number
+  fat_g?: number | null
+  carbs_g?: number | null
   grams_qty: number | null
 }
 
@@ -157,6 +162,8 @@ export interface ScannedProduct {
   brand?: string | null
   kcal_per_100g: number | null
   protein_per_100g: number | null
+  fat_per_100g?: number | null
+  carbs_per_100g?: number | null
   serving_g: number | null
 }
 

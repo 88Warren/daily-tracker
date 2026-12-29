@@ -29,7 +29,7 @@ describe('GET /api/barcode/:code', () => {
           product_name: 'Plain Flour',
           brands: 'Test Mill,Other',
           serving_quantity: '30',
-          nutriments: { 'energy-kcal_100g': 364, proteins_100g: 10.2 },
+          nutriments: { 'energy-kcal_100g': 364, proteins_100g: 10.2, fat_100g: 1.4, carbohydrates_100g: '76' },
         },
       },
     })
@@ -37,7 +37,7 @@ describe('GET /api/barcode/:code', () => {
     expect(res.status).toBe(200)
     expect(res.body).toMatchObject({
       found: true, source: 'openfoodfacts', barcode: CODE, name: 'Plain Flour', brand: 'Test Mill',
-      kcal_per_100g: 364, protein_per_100g: 10.2, serving_g: 30,
+      kcal_per_100g: 364, protein_per_100g: 10.2, fat_per_100g: 1.4, carbs_per_100g: 76, serving_g: 30,
     })
     expect(String(fetchMock.mock.calls[0][0])).toContain(`/product/${CODE}.json`)
   })
@@ -80,16 +80,17 @@ describe('GET /api/barcode/:code', () => {
 describe('saving products', () => {
   it('a saved product is found without asking Open Food Facts, and your values win', async () => {
     const save = await request(app).post('/api/barcode').send({
-      barcode: CODE, name: 'My Flour', kcal_per_100g: 350, protein_per_100g: 11, serving_g: 40,
+      barcode: CODE, name: 'My Flour', kcal_per_100g: 350, protein_per_100g: 11, fat_per_100g: 1.5, carbs_per_100g: 75, serving_g: 40,
     })
     expect(save.status).toBe(201)
     const fetchMock = mockOff({ json: {} })
     const res = await request(app).get(`/api/barcode/${CODE}`)
-    expect(res.body).toMatchObject({ found: true, source: 'saved', name: 'My Flour', kcal_per_100g: 350, serving_g: 40 })
+    expect(res.body).toMatchObject({ found: true, source: 'saved', name: 'My Flour', kcal_per_100g: 350, fat_per_100g: 1.5, carbs_per_100g: 75, serving_g: 40 })
     expect(fetchMock).not.toHaveBeenCalled()
 
     await request(app).post('/api/barcode').send({ barcode: CODE, name: 'My Flour', kcal_per_100g: 360, protein_per_100g: 11 })
-    expect((await request(app).get(`/api/barcode/${CODE}`)).body).toMatchObject({ kcal_per_100g: 360, serving_g: null })
+    // Saving again without fat and carbs (or with nonsense) leaves them unknown
+    expect((await request(app).get(`/api/barcode/${CODE}`)).body).toMatchObject({ kcal_per_100g: 360, serving_g: null, fat_per_100g: null, carbs_per_100g: null })
   })
 
   it('rejects incomplete or impossible products', async () => {

@@ -22,6 +22,9 @@ interface Product {
   /** Per 100 g (or 100 ml for drinks). Null when the product has no nutrition data. */
   kcal_per_100g: number | null
   protein_per_100g: number | null
+  /** Fat and carbohydrate per 100 g, when the product has them. */
+  fat_per_100g: number | null
+  carbs_per_100g: number | null
   /** One serving in grams, when the product says so. */
   serving_g: number | null
 }
@@ -32,6 +35,8 @@ interface SavedRow {
   brand: string | null
   kcal_per_100g: number
   protein_per_100g: number
+  fat_per_100g: number | null
+  carbs_per_100g: number | null
   serving_g: number | null
 }
 
@@ -44,6 +49,8 @@ function fromOpenFoodFacts(barcode: string, p: Record<string, unknown>): Product
     if (kj !== null) kcal = kj / 4.184
   }
   const protein = num(n['proteins_100g'])
+  const fat = num(n['fat_100g'])
+  const carbs = num(n['carbohydrates_100g'])
   const name = typeof p.product_name === 'string' && p.product_name.trim()
     ? p.product_name.trim()
     : typeof p.brands === 'string' ? p.brands.split(',')[0].trim() : ''
@@ -55,6 +62,8 @@ function fromOpenFoodFacts(barcode: string, p: Record<string, unknown>): Product
     brand: brand ? brand.slice(0, 60) : null,
     kcal_per_100g: kcal === null ? null : round(kcal, 1),
     protein_per_100g: protein === null ? null : round(protein, 1),
+    fat_per_100g: fat === null || fat < 0 || fat > 100 ? null : round(fat, 1),
+    carbs_per_100g: carbs === null || carbs < 0 || carbs > 100 ? null : round(carbs, 1),
     serving_g: serving !== null && serving > 0 && serving <= 5000 ? round(serving, 1) : null,
   }
 }
@@ -114,6 +123,10 @@ router.post('/', (req: Request, res: Response) => {
   const kcal = num(req.body?.kcal_per_100g)
   const protein = num(req.body?.protein_per_100g)
   const serving = num(req.body?.serving_g)
+  // Optional: fat and carbs per 100 g. Anything that is not a sensible amount is left out.
+  const per100 = (v: unknown) => { const x = num(v); return x !== null && x >= 0 && x <= 100 ? x : null }
+  const fat = per100(req.body?.fat_per_100g)
+  const carbs = per100(req.body?.carbs_per_100g)
   if (!BARCODE.test(barcode) || !name || kcal === null || protein === null
     || kcal < 0 || kcal > 1000 || protein < 0 || protein > 100) {
     res.status(400).json({ error: 'barcode, name, and calories and protein per 100 g are required' })
@@ -121,12 +134,13 @@ router.post('/', (req: Request, res: Response) => {
   }
   const brand = typeof req.body?.brand === 'string' && req.body.brand.trim() ? req.body.brand.trim().slice(0, 60) : null
   db.prepare(`
-    INSERT INTO scanned_products (barcode, name, brand, kcal_per_100g, protein_per_100g, serving_g, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+    INSERT INTO scanned_products (barcode, name, brand, kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g, serving_g, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
     ON CONFLICT(barcode) DO UPDATE SET
       name = excluded.name, brand = excluded.brand, kcal_per_100g = excluded.kcal_per_100g,
-      protein_per_100g = excluded.protein_per_100g, serving_g = excluded.serving_g, updated_at = excluded.updated_at
-  `).run(barcode, name, brand, kcal, protein, serving !== null && serving > 0 && serving <= 5000 ? serving : null)
+      protein_per_100g = excluded.protein_per_100g, fat_per_100g = excluded.fat_per_100g, carbs_per_100g = excluded.carbs_per_100g,
+      serving_g = excluded.serving_g, updated_at = excluded.updated_at
+  `).run(barcode, name, brand, kcal, protein, fat, carbs, serving !== null && serving > 0 && serving <= 5000 ? serving : null)
   res.status(201).json(db.prepare('SELECT * FROM scanned_products WHERE barcode = ?').get(barcode))
 })
 

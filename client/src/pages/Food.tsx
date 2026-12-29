@@ -12,6 +12,8 @@ import { useTrackers, TrackerOff } from '../components/TrackersContext'
 import { BarcodeScan } from '../components/BarcodeScan'
 import type { ScanResult } from '../components/BarcodeScan'
 import { saveProduct } from '../api/barcode'
+import { FoodSearch } from '../components/FoodSearch'
+import type { FoodSearchResult } from '../api/foodSearch'
 import type { FoodEntry, FoodLibraryItem } from '../types'
 
 const gridStyle: React.CSSProperties = {
@@ -188,6 +190,8 @@ const [loading, setLoading] = useState(true)
             {drinks.kcal > 0 && ` (${drinks.kcal} from drinks)`}
             {' · '}
             <b style={{ color: 'var(--color-text-primary)' }}>{Math.round(entries.reduce((s, e) => s + e.protein_g, 0) * 10) / 10} g protein</b>
+            {macroTotal(entries, 'fat_g')}
+            {macroTotal(entries, 'carbs_g')}
           </p>
         )}
         <div style={gridStyle}>
@@ -249,6 +253,19 @@ const [loading, setLoading] = useState(true)
   )
 }
 
+/** " · 52 g fat" for the day, or nothing if no food today has it. Foods without it (older entries, meals) are left out. */
+function macroTotal(entries: FoodEntry[], key: 'fat_g' | 'carbs_g') {
+  const known = entries.filter((e) => e[key] != null)
+  if (known.length === 0) return null
+  const total = Math.round(known.reduce((s, e) => s + (e[key] as number), 0) * 10) / 10
+  return (
+    <>
+      {' · '}
+      <b style={{ color: 'var(--color-text-primary)' }}>{total} g {key === 'fat_g' ? 'fat' : 'carbs'}</b>
+    </>
+  )
+}
+
 // ── Food card ─────────────────────────────────────────────────────────────────
 
 function FoodCard({ entry, locked, onEdit, onDelete }: {
@@ -269,6 +286,8 @@ function FoodCard({ entry, locked, onEdit, onDelete }: {
           {entry.grams_qty != null && <span>{entry.grams_qty} g</span>}
           <span>{entry.kcal} kcal</span>
           <span>{entry.protein_g} g protein</span>
+          {entry.fat_g != null && <span>{entry.fat_g} g fat</span>}
+          {entry.carbs_g != null && <span>{entry.carbs_g} g carbs</span>}
         </div>
         {!locked && (
           <div>
@@ -287,7 +306,14 @@ interface FoodFields {
   grams_qty?: number
   kcal: number
   protein_g: number
+  /** null when left empty */
+  fat_g: number | null
+  carbs_g: number | null
 }
+
+const r1 = (n: number) => Math.round(n * 10) / 10
+/** An amount for the grams eaten from a per-100 g value, as text for an input ('' when the product does not say). */
+const scaled = (per100g: number | null | undefined, g: number) => (per100g == null ? '' : String(r1((per100g * g) / 100)))
 
 function FoodForm({ initial, library, loggedToday, onSave, onCancel }: {
   initial?: FoodEntry
@@ -300,19 +326,25 @@ function FoodForm({ initial, library, loggedToday, onSave, onCancel }: {
   const [grams, setGrams] = useState(initial?.grams_qty != null ? String(initial.grams_qty) : '')
   const [kcal, setKcal] = useState(initial?.kcal != null ? String(initial.kcal) : '')
   const [protein, setProtein] = useState(initial?.protein_g != null ? String(initial.protein_g) : '')
+  const [fat, setFat] = useState(initial?.fat_g != null ? String(initial.fat_g) : '')
+  const [carbs, setCarbs] = useState(initial?.carbs_g != null ? String(initial.carbs_g) : '')
   const [saving, setSaving] = useState(false)
   const [picked, setPicked] = useState(false)
   // A scanned product: its barcode, and its values per 100 g so the amount eaten can change them
   const [scanOpen, setScanOpen] = useState(false)
   const [barcode, setBarcode] = useState<string | null>(null)
-  const [per100, setPer100] = useState<{ kcal: number; protein: number } | null>(null)
+  const [per100, setPer100] = useState<{ kcal: number; protein: number; fat: number | null; carbs: number | null } | null>(null)
   const [servingG, setServingG] = useState<number | null>(null)
+  // A food found by searching: where it came from, and portions to pick instead of typing a quantity
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [from, setFrom] = useState<'scan' | 'search' | null>(null)
+  const [portions, setPortions] = useState<Array<{ label: string; grams: number }>>([])
   const nameRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => { nameRef.current?.focus() }, [])
 
   const query = name.trim().toLowerCase()
-  const suggestions = !library || picked || barcode !== null || query === ''
+  const suggestions = !library || picked || from !== null || query === ''
     ? []
     : library.filter((f) => f.name.toLowerCase().includes(query)).slice(0, 6)
 
@@ -321,23 +353,52 @@ function FoodForm({ initial, library, loggedToday, onSave, onCancel }: {
     setGrams(f.grams_qty != null ? String(f.grams_qty) : '')
     setKcal(String(f.kcal))
     setProtein(String(f.protein_g))
+    setFat(f.fat_g != null ? String(f.fat_g) : '')
+    setCarbs(f.carbs_g != null ? String(f.carbs_g) : '')
     setPicked(true)
   }
 
   function handleScan(r: ScanResult) {
+    setFrom('scan')
+    setPortions([])
     setBarcode(r.barcode)
     const p = r.product
     if (p?.name) setName(capitalise(p.name))
     setServingG(p?.serving_g ?? null)
     if (p && p.kcal_per_100g !== null && p.protein_per_100g !== null) {
       const amount = p.serving_g ?? 100
-      setPer100({ kcal: p.kcal_per_100g, protein: p.protein_per_100g })
+      setPer100({ kcal: p.kcal_per_100g, protein: p.protein_per_100g, fat: p.fat_per_100g ?? null, carbs: p.carbs_per_100g ?? null })
       setGrams(String(amount))
       setKcal(String(Math.round((p.kcal_per_100g * amount) / 100)))
       setProtein(String(Math.round(((p.protein_per_100g * amount) / 100) * 10) / 10))
+      setFat(scaled(p.fat_per_100g, amount))
+      setCarbs(scaled(p.carbs_per_100g, amount))
     } else {
       setPer100(null)
     }
+  }
+
+  /** A food picked from the search: its values per 100 g, and its serving if it has one. */
+  function handlePick(r: FoodSearchResult) {
+    setFrom('search')
+    setPicked(false)
+    setBarcode(r.barcode)
+    const withBrand = r.brand && !r.name.toLowerCase().includes(r.brand.toLowerCase()) ? `${r.name} (${r.brand})` : r.name
+    setName(capitalise(withBrand))
+    setServingG(r.serving_g)
+    setPer100({ kcal: r.kcal_per_100g, protein: r.protein_per_100g, fat: r.fat_per_100g, carbs: r.carbs_per_100g })
+    const serving = r.serving_g
+    const servingLabel = r.serving_label ? r.serving_label.replace(/^per\s+/i, '') : serving ? `1 serving (${serving} g)` : ''
+    setPortions([
+      ...(serving ? [{ label: servingLabel, grams: serving }, { label: '2 servings', grams: Math.round(serving * 2 * 10) / 10 }] : []),
+      { label: '100 g', grams: 100 },
+    ])
+    const amount = serving ?? 100
+    setGrams(String(amount))
+    setKcal(String(Math.round((r.kcal_per_100g * amount) / 100)))
+    setProtein(String(Math.round(((r.protein_per_100g * amount) / 100) * 10) / 10))
+    setFat(scaled(r.fat_per_100g, amount))
+    setCarbs(scaled(r.carbs_per_100g, amount))
   }
 
   // Changing the amount eaten re-works the calories and protein from the scanned product
@@ -347,15 +408,23 @@ function FoodForm({ initial, library, loggedToday, onSave, onCancel }: {
     if (per100 && g > 0) {
       setKcal(String(Math.round((per100.kcal * g) / 100)))
       setProtein(String(Math.round(((per100.protein * g) / 100) * 10) / 10))
+      setFat(scaled(per100.fat, g))
+      setCarbs(scaled(per100.carbs, g))
     }
   }
 
   function clearPick() {
     setPicked(false)
+    setFrom(null)
+    setPortions([])
+    setBarcode(null)
+    setPer100(null)
     setName('')
     setGrams('')
     setKcal('')
     setProtein('')
+    setFat('')
+    setCarbs('')
     nameRef.current?.focus()
   }
 
@@ -372,6 +441,8 @@ function FoodForm({ initial, library, loggedToday, onSave, onCancel }: {
         grams_qty: grams !== '' ? parseFloat(grams) : undefined,
         kcal: parseFloat(kcal),
         protein_g: parseFloat(protein),
+        fat_g: fat.trim() === '' ? null : parseFloat(fat),
+        carbs_g: carbs.trim() === '' ? null : parseFloat(carbs),
       })
       // Remember the product so the next scan finds it, with any values you corrected
       const g = parseFloat(grams)
@@ -381,6 +452,9 @@ function FoodForm({ initial, library, loggedToday, onSave, onCancel }: {
           name: capitalise(name),
           kcal_per_100g: per100?.kcal ?? Math.round(((parseFloat(kcal) / g) * 100) * 10) / 10,
           protein_per_100g: per100?.protein ?? Math.round(((parseFloat(protein) / g) * 100) * 10) / 10,
+          // Fat and carbs per 100 g: from the product, or worked out from what you typed
+          fat_per_100g: per100 ? per100.fat : fat.trim() !== '' && g > 0 ? r1((parseFloat(fat) / g) * 100) : null,
+          carbs_per_100g: per100 ? per100.carbs : carbs.trim() !== '' && g > 0 ? r1((parseFloat(carbs) / g) * 100) : null,
           serving_g: servingG,
         }).catch(() => { /* the food is saved; the barcode just is not remembered */ })
       }
@@ -396,13 +470,23 @@ function FoodForm({ initial, library, loggedToday, onSave, onCancel }: {
   return (
     <>
       {!initial && (
-        <button type="button" onClick={() => setScanOpen(true)} style={btnGoldOutline}>
-          {barcode ? 'Scan a different barcode' : 'Scan a barcode'}
-        </button>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <button type="button" onClick={() => setScanOpen(true)} style={btnGoldOutline}>
+            {from === 'scan' ? 'Scan another' : 'Scan a barcode'}
+          </button>
+          <button type="button" onClick={() => setSearchOpen(true)} style={btnGoldOutline}>
+            {from === 'search' ? 'Search again' : 'Search foods'}
+          </button>
+        </div>
       )}
-      {barcode && (
+      {from === 'scan' && barcode && (
         <p style={{ ...mutedStyle, margin: 0 }}>
           Barcode {barcode}.{per100 ? ' Change the quantity and the calories and protein follow.' : ' Enter the calories and protein by hand and they will be remembered for this barcode.'}
+        </p>
+      )}
+      {from === 'search' && (
+        <p style={{ ...mutedStyle, margin: 0 }}>
+          Pick a portion or change the quantity, and the calories and protein follow. It is remembered for next time.
         </p>
       )}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -426,9 +510,26 @@ function FoodForm({ initial, library, loggedToday, onSave, onCancel }: {
           Already logged today. Saving will update that entry.
         </p>
       )}
+      {per100 && portions.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} role="group" aria-label="Portion">
+          {portions.map((pt) => {
+            const on = parseFloat(grams) === pt.grams
+            return (
+              <button key={pt.label} type="button" onClick={() => changeGrams(String(pt.grams))} aria-pressed={on}
+                style={{ ...chipBtn, padding: '5px 12px', fontSize: 'var(--text-sm)', ...(on ? { background: 'var(--color-accent-light)', fontWeight: 700 } : {}) }}>
+                {pt.label}
+              </button>
+            )
+          })}
+        </div>
+      )}
       <input type="number" value={grams} onChange={(e) => changeGrams(e.target.value)} onKeyDown={onKey} placeholder="Quantity (g) — optional" min={0} style={inputStyle} onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }} onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }} />
       <input type="number" value={kcal} onChange={(e) => { setKcal(e.target.value); setPer100(null) }} onKeyDown={onKey} placeholder="Calories (kcal)" min={0} style={inputStyle} onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }} onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }} />
       <input type="number" value={protein} onChange={(e) => { setProtein(e.target.value); setPer100(null) }} onKeyDown={onKey} placeholder="Protein (g)" min={0} style={inputStyle} onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }} onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }} />
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+        <input type="number" value={fat} onChange={(e) => { setFat(e.target.value); setPer100(null) }} onKeyDown={onKey} placeholder="Fat (g), optional" aria-label="Fat in grams" min={0} style={inputStyle} onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }} onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }} />
+        <input type="number" value={carbs} onChange={(e) => { setCarbs(e.target.value); setPer100(null) }} onKeyDown={onKey} placeholder="Carbs (g), optional" aria-label="Carbohydrate in grams" min={0} style={inputStyle} onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }} onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }} />
+      </div>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
         <button onClick={onCancel} disabled={saving} style={btnGoldOutline}>Cancel</button>
         <button onClick={handleSubmit} disabled={!canSave || saving} style={{ ...btnGold, opacity: canSave && !saving ? 1 : 0.5, cursor: canSave && !saving ? 'pointer' : 'not-allowed' }}>
@@ -436,6 +537,7 @@ function FoodForm({ initial, library, loggedToday, onSave, onCancel }: {
         </button>
       </div>
       <BarcodeScan open={scanOpen} onClose={() => setScanOpen(false)} onResult={handleScan} />
+      <FoodSearch open={searchOpen} initialQuery={picked ? '' : name} onClose={() => setSearchOpen(false)} onPick={handlePick} />
     </>
   )
 }

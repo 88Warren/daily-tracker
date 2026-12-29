@@ -22,6 +22,8 @@ export async function addFood(payload: {
   kcal: number
   protein_g: number
   grams_qty?: number
+  fat_g?: number | null
+  carbs_g?: number | null
 }): Promise<FoodEntry> {
   const res = await api.post<FoodEntry>('/food', payload)
   return res.data
@@ -32,6 +34,9 @@ export async function updateFood(id: number, payload: {
   kcal?: number
   protein_g?: number
   grams_qty?: number
+  /** null clears them */
+  fat_g?: number | null
+  carbs_g?: number | null
 }): Promise<FoodEntry> {
   const res = await api.patch<FoodEntry>(`/food/${id}`, payload)
   return res.data

@@ -94,14 +94,14 @@ export function buildExportFiles(): ZipFile[] {
   // ── Food ──
   add(
     'food_entries.csv',
-    ['date', 'name', 'grams', 'kcal', 'protein_g'],
-    all('SELECT * FROM food_entries ORDER BY date, id').map((r) => [r.date, r.name, r.grams_qty, r.kcal, r.protein_g] as never),
+    ['date', 'name', 'grams', 'kcal', 'protein_g', 'fat_g', 'carbs_g'],
+    all('SELECT * FROM food_entries ORDER BY date, id').map((r) => [r.date, r.name, r.grams_qty, r.kcal, r.protein_g, r.fat_g, r.carbs_g] as never),
   )
   add('food_saved_days.csv', ['date', 'saved_at'], all('SELECT * FROM food_days ORDER BY date').map((r) => [r.date, r.confirmed_at] as never))
   add(
     'food_library.csv',
-    ['name', 'grams', 'kcal', 'protein_g'],
-    all('SELECT * FROM food_library ORDER BY name').map((r) => [r.name, r.grams_qty, r.kcal, r.protein_g] as never),
+    ['name', 'grams', 'kcal', 'protein_g', 'fat_g', 'carbs_g'],
+    all('SELECT * FROM food_library ORDER BY name').map((r) => [r.name, r.grams_qty, r.kcal, r.protein_g, r.fat_g, r.carbs_g] as never),
   )
 
   // ── Saved meals and recipes: one row per ingredient, with the meal's details repeated ──

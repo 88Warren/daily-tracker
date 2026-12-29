@@ -73,22 +73,12 @@ Last updated: 15 Dec 2026. All data is imported into production via the CSV impo
    - Decide how the target is set and met for each type (for example, a weekly count, a daily amount, or both), and how this shows on the cards and in the Week, Month and Year views.
    - Let a goal combine types (for example count and amount) as item 7 describes, so the templates here are starting points and not a single fixed choice.
    - Related to items 1 and 7: this decides the base fields of a goal, and item 7 adds optional extras on top.
-9. **Imperial or metric units option**
-   - Built: Settings > Appearance has Distance (miles or km) and Weight (kg, lb, or stone and pounds), per account. New accounts start on km and kg; the original account stays on miles and kg. Stored data is unchanged (km and kg; run and walk goals in miles), only what is shown and typed changes. See README, "Units".
-   - Still to do: check it on the phone, especially the two stone and pound boxes on the weight cards. CSV import and export, drinks, and the units of your own amount goals were left as they are on purpose.
-10. **Fitness goals: distance, sessions, or both per timescale**
+9. **Fitness goals: distance, sessions, or both per timescale**
    - Let a fitness goal be set as a distance, a number of sessions, or both, over a chosen timescale (for example, 50 km a month, 3 sessions a week, or 3 sessions a week and 20 km a month).
    - Decide the timescale options (day, week, month, year, or a custom date range) and whether a goal with both measures needs each one met or just one.
    - Show progress for each measure on the cards and in the Week, Month and Year views, and in the Year in review.
-   - Distance should follow the imperial or metric setting (item 9). Garmin runs and walks could fill both measures automatically (item 4).
+   - Distance should follow the miles or km setting (built; see README, "Units"). Garmin runs and walks could fill both measures automatically (item 4).
    - Related to item 8: this is the fitness version of the amount and count choice.
-11. **Food tracker: search for a food**
-   - Add a search box to Add food so you can find a food by name when you don't know the quantity or have no barcode. Today food can be found by barcode scan (Open Food Facts) or by typing the start of a name you have logged before.
-   - Decide where results come from: foods already logged, saved meals and recipes, and probably Open Food Facts's text search (the same database the barcode scan uses, so no new account). Check what it gives for calories and protein, and how complete it is for UK foods and branded products.
-   - Let a result be added with a default portion (for example, per 100 g or a stated serving), and make the quantity easy to change afterwards (grams, millilitres or number of items), with the calories and protein updating as it changes.
-   - Show a few typical portions to pick from (such as "1 slice", "1 medium"), so a quantity isn't needed up front. Decide whether the app should offer a best guess or leave the choice to you.
-   - Remember what you pick, so a food found by search appears with your own foods next time. Keep it working in Add food and in the ingredient rows for meals and recipes.
-   - Search is a server request to a third party: debounce typing, handle it being slow or down, and keep the barcode and typed-name options working without it.
 ## Suggested (agreed, to look at tomorrow)
 
 - **Tests**: add server tests for goal handling once item 1 is decided (`npm test --workspace=server`). The CSV import has tests.

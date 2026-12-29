@@ -7,6 +7,8 @@ import {
 import { BarcodeScan } from './BarcodeScan'
 import type { ScanResult } from './BarcodeScan'
 import { saveProduct } from '../api/barcode'
+import { FoodSearch } from './FoodSearch'
+import type { FoodSearchResult } from '../api/foodSearch'
 import { btnGold, btnGoldOutline, cardTitle } from '../styles/buttons'
 import type { IngredientSuggestion, IngredientUnit, Meal, MealKind, MealSummary } from '../types'
 
@@ -382,6 +384,7 @@ function MealEditor({ kind, initial, onCancel, onSaved }: {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [scanKey, setScanKey] = useState<number | null>(null)
+  const [searchKey, setSearchKey] = useState<number | null>(null)
 
   useEffect(() => {
     getIngredientSuggestions().then(setSuggestions).catch(() => { /* typing values by hand still works */ })
@@ -408,6 +411,10 @@ function MealEditor({ kind, initial, onCancel, onSaved }: {
     })
   }
 
+  // A searched food fills the row like a scan: name and per-100 g values. The amount used is typed in after.
+  function handleSearchPick(key: number, r: FoodSearchResult) {
+    update(key, { barcode: r.barcode, unit: 'g', name: r.name, kcal: String(r.kcal_per_100g), protein: String(r.protein_per_100g) })
+  }
   const servingsNum = parseFloat(servings)
   const totals = useMemo(() => {
     let kcal = 0
@@ -482,7 +489,7 @@ function MealEditor({ kind, initial, onCancel, onSaved }: {
       <div>
         <span style={{ ...labelStyle, display: 'block', marginBottom: 2 }}>Ingredients</span>
         <p style={{ ...mutedStyle, margin: '0 0 8px' }}>
-          Enter the amount used (g, ml or items such as 1 egg) and the calories and protein per 100 g or 100 ml from the packet, or per item. Scan the barcode to fill them in, and ingredients you have used before fill themselves in.
+          Enter the amount used (g, ml or items such as 1 egg) and the calories and protein per 100 g or 100 ml from the packet, or per item. Scan the barcode or search for the food to fill them in, and ingredients you have used before fill themselves in.
         </p>
         {rows.map((r) => {
           const q = r.name.trim().toLowerCase()
@@ -504,6 +511,7 @@ function MealEditor({ kind, initial, onCancel, onSaved }: {
                   style={inputStyle}
                 />
                 <button onClick={() => setScanKey(r.key)} style={scanBtnStyle} aria-label="Scan barcode">Scan</button>
+                <button onClick={() => setSearchKey(r.key)} style={scanBtnStyle} aria-label="Search foods">Search</button>
                 {rows.length > 1 && (
                   <button onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))} style={removeBtnStyle} aria-label="Remove ingredient">×</button>
                 )}
@@ -575,6 +583,12 @@ function MealEditor({ kind, initial, onCancel, onSaved }: {
         open={scanKey !== null}
         onClose={() => setScanKey(null)}
         onResult={(r) => { if (scanKey !== null) handleScan(scanKey, r) }}
+      />
+      <FoodSearch
+        open={searchKey !== null}
+        initialQuery={rows.find((x) => x.key === searchKey)?.name ?? ''}
+        onClose={() => setSearchKey(null)}
+        onPick={(r) => { if (searchKey !== null) handleSearchPick(searchKey, r) }}
       />
     </>
   )

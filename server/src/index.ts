@@ -27,6 +27,7 @@ import trendsRouter from './routes/trends'
 import backupRouter from './routes/backup'
 import mealsRouter from './routes/meals'
 import barcodeRouter from './routes/barcode'
+import foodSearchRouter from './routes/foodSearch'
 import { startBackupSchedule } from './utils/backup'
 import notificationsRouter from './routes/notifications'
 import reviewRouter from './routes/review'
@@ -109,6 +110,7 @@ app.use('/api/trends',      trendsRouter)
 app.use('/api/backup',      backupRouter)
 app.use('/api/meals',       mealsRouter)
 app.use('/api/barcode',     barcodeRouter)
+app.use('/api/food-search', foodSearchRouter)
 // Garmin belongs to the owner's account only. Notifications are for everyone: each account gets reminders for its own goals.
 app.use('/api/notifications', notificationsRouter)
 app.use('/api/review',      reviewRouter)

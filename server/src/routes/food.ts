@@ -17,17 +17,30 @@ function isConfirmed(db: Database.Database, date: string): boolean {
 // Never touches food_entries, so earlier days are unchanged.
 function upsertLibrary(
   db: Database.Database,
-  f: { name: string; kcal: number; protein_g: number; grams_qty: number | null },
+  f: { name: string; kcal: number; protein_g: number; grams_qty: number | null; fat_g: number | null; carbs_g: number | null },
 ): void {
   db.prepare(`
-    INSERT INTO food_library (name, grams_qty, kcal, protein_g)
-    VALUES (?, ?, ?, ?)
+    INSERT INTO food_library (name, grams_qty, kcal, protein_g, fat_g, carbs_g)
+    VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(name) DO UPDATE SET
       grams_qty = excluded.grams_qty,
       kcal = excluded.kcal,
       protein_g = excluded.protein_g,
+      fat_g = excluded.fat_g,
+      carbs_g = excluded.carbs_g,
       updated_at = datetime('now')
-  `).run(f.name, f.grams_qty, f.kcal, f.protein_g)
+  `).run(f.name, f.grams_qty, f.kcal, f.protein_g, f.fat_g, f.carbs_g)
+}
+
+/**
+ * Fat or carbs from a request: undefined when not sent, null when cleared or not known, or grams.
+ * 'bad' when it is not a sensible number.
+ */
+function grams(v: unknown): number | null | undefined | 'bad' {
+  if (v === undefined) return undefined
+  if (v === null || v === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) && n >= 0 && n <= 2000 ? Math.round(n * 10) / 10 : 'bad'
 }
 
 // GET /api/food?date=2025-01-01  — entries for a specific day
@@ -75,9 +88,14 @@ router.post('/', (req: Request, res: Response) => {
     protein_g: number
     grams_qty?: number
   }
-
   if (!name || !name.trim() || kcal === undefined || protein_g === undefined) {
     res.status(400).json({ error: 'name, kcal and protein_g are required' })
+    return
+  }
+  const fat = grams(req.body?.fat_g)
+  const carbs = grams(req.body?.carbs_g)
+  if (fat === 'bad' || carbs === 'bad') {
+    res.status(400).json({ error: 'fat_g and carbs_g must be grams from 0 to 2000' })
     return
   }
 
@@ -88,11 +106,11 @@ router.post('/', (req: Request, res: Response) => {
   }
 
   const cleanName = capitalise(name)
-  const grams = grams_qty ?? null
+  const qty = grams_qty ?? null
   const result = db
-    .prepare('INSERT INTO food_entries (date, name, kcal, protein_g, grams_qty) VALUES (?, ?, ?, ?, ?)')
-    .run(entryDate, cleanName, kcal, protein_g, grams)
-  upsertLibrary(db, { name: cleanName, kcal, protein_g, grams_qty: grams })
+    .prepare('INSERT INTO food_entries (date, name, kcal, protein_g, grams_qty, fat_g, carbs_g) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(entryDate, cleanName, kcal, protein_g, qty, fat ?? null, carbs ?? null)
+  upsertLibrary(db, { name: cleanName, kcal, protein_g, grams_qty: qty, fat_g: fat ?? null, carbs_g: carbs ?? null })
 
   const row = db.prepare('SELECT * FROM food_entries WHERE id = ?').get(result.lastInsertRowid)
   res.status(201).json(row)
@@ -104,7 +122,7 @@ router.patch('/:id', (req: Request, res: Response) => {
   const { id } = req.params
 
   const existing = db.prepare('SELECT * FROM food_entries WHERE id = ?').get(id) as
-    | { date: string; name: string; kcal: number; protein_g: number; grams_qty: number | null }
+    | { date: string; name: string; kcal: number; protein_g: number; grams_qty: number | null; fat_g: number | null; carbs_g: number | null }
     | undefined
   if (!existing) {
     res.status(404).json({ error: 'Food entry not found' })
@@ -122,15 +140,23 @@ router.patch('/:id', (req: Request, res: Response) => {
     grams_qty?: number
   }
 
+  const fat = grams(req.body?.fat_g)
+  const carbs = grams(req.body?.carbs_g)
+  if (fat === 'bad' || carbs === 'bad') {
+    res.status(400).json({ error: 'fat_g and carbs_g must be grams from 0 to 2000' })
+    return
+  }
   const next = {
     name: name !== undefined && name.trim() ? capitalise(name) : existing.name,
     kcal: kcal ?? existing.kcal,
     protein_g: protein_g ?? existing.protein_g,
     grams_qty: grams_qty ?? existing.grams_qty,
+    // Sent as null (or empty) clears them; not sent keeps them
+    fat_g: fat === undefined ? existing.fat_g : fat,
+    carbs_g: carbs === undefined ? existing.carbs_g : carbs,
   }
-
-  db.prepare('UPDATE food_entries SET name = ?, kcal = ?, protein_g = ?, grams_qty = ? WHERE id = ?')
-    .run(next.name, next.kcal, next.protein_g, next.grams_qty, id)
+  db.prepare('UPDATE food_entries SET name = ?, kcal = ?, protein_g = ?, grams_qty = ?, fat_g = ?, carbs_g = ? WHERE id = ?')
+    .run(next.name, next.kcal, next.protein_g, next.grams_qty, next.fat_g, next.carbs_g, id)
   upsertLibrary(db, next)
 
   const row = db.prepare('SELECT * FROM food_entries WHERE id = ?').get(id)

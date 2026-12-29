@@ -52,3 +52,35 @@ describe('saving a day', () => {
     expect((await request(app).patch(`/api/food/${e.id}`).send({ kcal: 5 })).status).toBe(200)
   })
 })
+
+describe('fat and carbs', () => {
+  const day = '2039-04-01'
+  const cleanUp = () => {
+    getDb().prepare('DELETE FROM food_entries WHERE date = ?').run(day)
+    getDb().prepare("DELETE FROM food_library WHERE name LIKE 'Fatcarb%'").run()
+  }
+  beforeEach(cleanUp)
+  afterAll(cleanUp)
+
+  it('saves them with the entry and remembers them for next time', async () => {
+    const res = await request(app).post('/api/food').send({ date: day, name: 'fatcarb toast', kcal: 120, protein_g: 4, fat_g: 1.55, carbs_g: 23 })
+    expect(res.status).toBe(201)
+    expect(res.body).toMatchObject({ fat_g: 1.6, carbs_g: 23 })
+    const lib = (await request(app).get('/api/food/library')).body.entries.find((e: { name: string }) => e.name === 'Fatcarb toast')
+    expect(lib).toMatchObject({ fat_g: 1.6, carbs_g: 23 })
+  })
+  it('leaves them empty when not given, rather than zero', async () => {
+    const res = await request(app).post('/api/food').send({ date: day, name: 'fatcarb plain', kcal: 50, protein_g: 1 })
+    expect(res.body).toMatchObject({ fat_g: null, carbs_g: null })
+  })
+  it('keeps them on an edit that does not send them, and clears them when sent empty', async () => {
+    const { body } = await request(app).post('/api/food').send({ date: day, name: 'fatcarb edit', kcal: 50, protein_g: 1, fat_g: 2, carbs_g: 8 })
+    expect((await request(app).patch(`/api/food/${body.id}`).send({ kcal: 60 })).body).toMatchObject({ kcal: 60, fat_g: 2, carbs_g: 8 })
+    expect((await request(app).patch(`/api/food/${body.id}`).send({ fat_g: null, carbs_g: '' })).body).toMatchObject({ fat_g: null, carbs_g: null })
+  })
+  it('refuses amounts that are not sensible', async () => {
+    for (const bad of [{ fat_g: -1 }, { carbs_g: 'lots' }, { fat_g: 5000 }]) {
+      expect((await request(app).post('/api/food').send({ date: day, name: 'fatcarb bad', kcal: 50, protein_g: 1, ...bad })).status).toBe(400)
+    }
+  })
+})
