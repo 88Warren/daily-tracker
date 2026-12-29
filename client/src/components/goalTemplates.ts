@@ -13,6 +13,8 @@ export interface GoalTemplate {
   direction?: 'above' | 'below'
   /** Set when the app already has this built out (runs, books, alcohol...): it switches that feature on instead of making a plain goal. */
   builtin?: string
+  /** Set for a run or walk goal with distance and/or session targets: opens the fitness goal form (key of FITNESS_SUGGESTIONS). */
+  fitness?: 'run' | 'walk' | 'both'
 }
 
 export interface TemplateCategory {
@@ -26,6 +28,8 @@ const t = (label: string, period: GoalPeriod, input_type: GoalInputType, target:
   ({ label, period, input_type, target, unit, step })
 /** Something the app already tracks with its own cards. The numbers here are only for display; the real ones come from the server. */
 const built = (label: string, builtin: string): GoalTemplate => ({ label, period: 'day', input_type: 'counter', target: 1, unit: '', step: 1, builtin })
+/** A run or walk goal with distance and/or session targets over their own timescales */
+const fit = (label: string, fitness: 'run' | 'walk' | 'both'): GoalTemplate => ({ label, period: 'week', input_type: 'counter', target: 1, unit: '', step: 1, fitness })
 /** A limit to stay under */
 const less = (label: string, period: GoalPeriod, input_type: GoalInputType, target: number, unit: string, step = 1): GoalTemplate =>
   ({ label, period, input_type, target, unit, step, direction: 'below' })
@@ -42,7 +46,9 @@ export const TEMPLATE_CATEGORIES: TemplateCategory[] = [
       built('Lift weights', 'weights'),
       built('Press-ups', 'pressups'),
       t('Exercise', 'day', 'value', 30, 'minutes'),
-      built('Run', 'run'),
+      fit('Run', 'run'),
+      fit('Walk', 'walk'),
+      fit('Run or walk', 'both'),
       t('Cycle', 'week', 'value', 20, 'miles'),
       t('Swim', 'week', 'counter', 1, 'swims'),
       t('Stretch', 'day', 'toggle', 1, ''),

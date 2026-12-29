@@ -1,5 +1,5 @@
 import type { ExternalYear, ServiceValues, YearSummary } from '../api/review'
-import { fromMiles, fromKg, formatWeight, formatLift, liftUnit } from './units'
+import { fromKm, fromMiles, fromKg, formatWeight, formatLift, liftUnit } from './units'
 import type { DistanceUnit, WeightUnit } from './units'
 
 export type Theme = 'gold' | 'teal' | 'plum' | 'ember' | 'forest' | 'ink' | 'blue'
@@ -164,6 +164,25 @@ export function buildSections(
       })
     }
 
+    const fit = s.fitness_goals ?? []
+    if (fit.length > 0) {
+      const perName = { day: 'days', week: 'weeks', month: 'months', year: 'year' } as const
+      const rows: Row[] = fit.flatMap((g) => g.measures.map((m, i) => {
+        const target = m.measure === 'distance' ? `${num(fromKm(m.target, units.distance))} ${units.distance}` : `${m.target} ${m.target === 1 ? 'session' : 'sessions'}`
+        const label = i === 0 ? g.label : ''
+        if (m.period === 'year') {
+          const got = m.total ?? 0
+          const shown = m.measure === 'distance' ? `${num(fromKm(got, units.distance))} of ${target}` : `${got} of ${target}`
+          return { label, value: shown, note: `a year, ${got >= m.target ? 'met' : 'not met'}` }
+        }
+        return { label, value: `${m.met_periods} of ${m.total_periods} ${perName[m.period]}`, note: `${target} a ${m.period}` }
+      }))
+      out.push({
+        key: 'fitness', title: 'Run and walk goals', theme: 'teal',
+        headline: { value: String(fit.length), label: fit.length === 1 ? 'goal tracked' : 'goals tracked' },
+        rows,
+      })
+    }
     const bd = s.body
     if (bd.weight_start !== null && bd.weight_end !== null && bd.weight_start !== bd.weight_end) {
       const diff = Math.round((bd.weight_end - bd.weight_start) * 10) / 10

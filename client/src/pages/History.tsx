@@ -16,12 +16,13 @@ import { getYearlyGoals, getParkruns } from '../api/goals'
 import { getWorkoutDays } from '../api/workouts'
 import { getBooks } from '../api/books'
 import { getCustomGoals, getCustomGoalHistory } from '../api/customGoals'
+import { getFitnessHistory } from '../api/fitnessGoals'
 import type { CustomGoalHistory } from '../api/customGoals'
 import { useAuth } from '../components/AuthContext'
 import { useUnits } from '../components/UnitsContext'
 import { hoursAndMinutes } from '../components/WellnessCards'
 import { fromKm, fromMiles, isMilesUnit, distanceLabel, distanceWord, distanceShort, weightScale, liftScale, formatLift, trim } from '../utils/units'
-import type { TrendsResponse, TrendPoint, LiftPoint, YearlyGoal, WorkoutDay, WorkoutSet, ParkrunEntry, Book } from '../types'
+import type { FitnessGoalHistory, FitnessMeasureHistory, TrendsResponse, TrendPoint, LiftPoint, YearlyGoal, WorkoutDay, WorkoutSet, ParkrunEntry, Book } from '../types'
 
 type RangeMode = 'month' | 'quarter' | 'year'
 
@@ -79,6 +80,7 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
   const [liftEx, setLiftEx]   = useState('')
   const [pastOpen, setPastOpen] = useState(false)
   const [myGoals, setMyGoals] = useState<CustomGoalHistory[]>([])
+  const [fitness, setFitness] = useState<FitnessGoalHistory[]>([])
   // The original account sees every chart. A new account only sees what it has data for, plus its own goals.
   const { user } = useAuth()
   const isNew = !!user && !user.isOwner
@@ -94,15 +96,17 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
     setLoading(true)
     setError(false)
     try {
-      const [trends, goals, wDays, pRuns, bookList, mine] = await Promise.all([
+      const [trends, goals, wDays, pRuns, bookList, mine, fit] = await Promise.all([
         getTrends(start, end),
         getYearlyGoals(ref.getFullYear(), { start, end }),
         getWorkoutDays(start, end).catch(() => ({ days: [] as WorkoutDay[] })),
         getParkruns({ start, end }).catch(() => ({ parkruns: [] as ParkrunEntry[] })),
         getBooks().catch(() => ({ books: [] as Book[] })),
         isNew && !fixedMode ? getCustomGoalHistory(start, end).catch(() => [] as CustomGoalHistory[]) : Promise.resolve([] as CustomGoalHistory[]),
+        getFitnessHistory(start, end).catch(() => [] as FitnessGoalHistory[]),
       ])
       setMyGoals(mine)
+      setFitness(fit)
       setData(trends)
       setWorkoutDays(wDays.days)
       setParkruns(pRuns.parkruns)
@@ -189,7 +193,7 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
 
   // New accounts: leave out a chart until the account has data for it
   const show = (k: keyof NonNullable<TrendsResponse['has']>) => !isNew || !data?.has || data.has[k]
-  const anything = !isNew || myGoals.length > 0 || yearly.length > 0 || parkruns.length > 0 || books.length > 0
+  const anything = !isNew || myGoals.length > 0 || fitness.length > 0 || yearly.length > 0 || parkruns.length > 0 || books.length > 0
     || (!!data?.has && Object.values(data.has).some(Boolean))
   return (
     <main style={layoutStyle}>
@@ -317,6 +321,13 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
                     ? `${g.days_logged} ${g.days_logged === 1 ? 'day' : 'days'} done`
                     : `${Math.round(g.total * 10) / 10}${g.unit ? ` ${g.unit}` : ''} in total, ${g.days_logged} ${g.days_logged === 1 ? 'day' : 'days'} logged`}
               </p>
+            </Card>
+          ))}
+          {/* ── Run and walk goals: how each target did in this period ── */}
+          {fitness.map((g) => (
+            <Card key={`fitness-${g.id}`}>
+              <PanelHeader title={g.label} />
+              {g.measures.map((m) => <FitnessMeasureHistoryRow key={m.id} m={m} mode={mode} />)}
             </Card>
           ))}
           {isNew && !anything && (
@@ -846,4 +857,32 @@ const outlineBtnStyle: React.CSSProperties = {
   fontWeight: 500,
   fontSize: 'var(--text-sm)',
   cursor: 'pointer',
+}
+
+const PERIOD_WORD = { day: 'day', week: 'week', month: 'month', year: 'year' } as const
+
+/** One target of a run or walk goal: a bar for each day, week, month or year in the range, and how many met it. */
+function FitnessMeasureHistoryRow({ m, mode }: { m: FitnessMeasureHistory; mode: RangeMode }) {
+  const { distance } = useUnits()
+  const km = m.measure === 'distance'
+  const shown = (v: number) => (km ? Math.round(fromKm(v, distance) * 10) / 10 : v)
+  const noun = km ? distanceWord(distance) : m.target === 1 ? 'session' : 'sessions'
+  const word = PERIOD_WORD[m.period]
+  const buckets = m.periods.map((p, i) => ({
+    // label only some bars so they stay readable
+    label: m.periods.length <= 12 || i % Math.ceil(m.periods.length / 8) === 0 ? format(new Date(p.start + 'T12:00'), m.period === 'month' || mode === 'year' ? 'MMM' : 'd MMM') : '',
+    value: shown(p.value),
+  }))
+  const summary = m.period === 'year'
+    ? `${shown(m.periods[0]?.value ?? 0)} of ${shown(m.target)} ${noun} this year`
+    : m.total_periods === 0
+      ? 'No finished periods in this range yet.'
+      : `Met in ${m.met_periods} of ${m.total_periods} ${word}s`
+  return (
+    <div style={{ marginBottom: 'var(--space-3)' }}>
+      <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>{shown(m.target)} {noun} a {word}</div>
+      <BarChartPanel buckets={buckets} color="var(--color-accent)" emptyMsg={`Nothing logged for this target in this period.`} />
+      <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', marginTop: 6 }}>{summary}</p>
+    </div>
+  )
 }

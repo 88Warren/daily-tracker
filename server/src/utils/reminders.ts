@@ -1,6 +1,7 @@
 import { getDb } from '../db/database'
 import { GoalRow, parseDate, withProgress } from './customGoals'
 import { featureByKey } from './builtinGoals'
+import { FitnessGoalRow, fitnessGoalWithProgress } from './fitnessGoals'
 
 export type ReminderKind = 'exercise' | 'food' | 'water' | 'pressups' | 'alcohol'
 
@@ -132,6 +133,15 @@ function goalMessage(g: GoalRow, date: string): { title: string; body: string; u
     : { title: g.label, body: `${round1(p.current)} of ${round1(g.target)}${unit} so far.`, url }
 }
 
+/** What to say for a run or walk goal, or null when it is met or a session is already logged today. */
+function fitnessMessage(g: FitnessGoalRow, date: string): { title: string; body: string; url: string } | null {
+  const p = fitnessGoalWithProgress(g, parseDate(date))
+  if (p.met) return null
+  const types = g.activities.split(',').filter(Boolean)
+  if (types.length && count(`SELECT COUNT(*) AS n FROM activity_entries WHERE date = ? AND type IN (${types.map(() => '?').join(',')})`, date, ...types) > 0) return null
+  const left = p.measures.filter((m) => !m.met).length
+  return { title: g.label, body: left === 1 ? 'One target still to reach.' : `${left} targets still to reach.`, url: '/' }
+}
 /** Whether the thing a built-in tracker's reminder is about has already been logged for that date. */
 function builtInDone(key: string, date: string): boolean {
   switch (key) {
@@ -191,6 +201,15 @@ export async function runReminders(now: Date, send: Sender, opts: RunOptions = {
     items.push({ key: `goal:${g.id}`, time: g.remind_time as string, tag: `goal-${g.id}`, message: () => goalMessage(g, date) })
   }
 
+  // Run and walk goals remind on chosen weekdays, and stay quiet once every target is met or a session is logged today
+  const fitness = db.prepare('SELECT * FROM fitness_goals WHERE remind_time IS NOT NULL').all() as FitnessGoalRow[]
+  for (const g of fitness) {
+    if (!goalIsDueOn({ period: 'day', remind_days: g.remind_days }, date)) continue
+    items.push({
+      key: `fitness:${g.id}`, time: g.remind_time as string, tag: `fitness-${g.id}`,
+      message: () => fitnessMessage(g, date),
+    })
+  }
   const due = items
     .filter((i) => !sent.has(i.key) && inWindow(i.time))
     .sort((a, b) => toMinutes(a.time) - toMinutes(b.time))

@@ -18,8 +18,23 @@ export interface ServiceDef {
 export type ServiceValues = Record<string, number | string | string[]>
 export type ExternalYear = Record<string, { values: ServiceValues; updated_at: string } | null>
 
+export interface FitnessYearGoal {
+  label: string
+  activities: string[]
+  measures: Array<{
+    measure: 'distance' | 'sessions'
+    period: 'day' | 'week' | 'month' | 'year'
+    /** distance in km */
+    target: number
+    met_periods: number
+    total_periods: number
+    /** a yearly target: what was reached in the year */
+    total: number | null
+  }>
+}
 export interface YearSummary {
   year: number
+  fitness_goals: FitnessYearGoal[]
   movement: {
     active_days: number
     miles_run: number

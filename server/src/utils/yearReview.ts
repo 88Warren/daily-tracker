@@ -1,5 +1,6 @@
 import { getDb } from '../db/database'
 import { parseParkrunNote } from './parkrunNote'
+import { FitnessGoalRow, fitnessHistory } from './fitnessGoals'
 import { SERVICES } from './yearReviewServices'
 import type { ServiceValues } from './yearReviewServices'
 
@@ -124,8 +125,19 @@ export function buildSummary(year: number) {
 
   const milesRun = run.km / KM_PER_MILE
   const milesWalked = walk.km / KM_PER_MILE
+  // ── Run and walk goals ──
+  const fitness = (db.prepare('SELECT * FROM fitness_goals ORDER BY sort_order, id').all() as FitnessGoalRow[]).map((g) => ({
+    label: g.label,
+    activities: g.activities.split(',').filter(Boolean),
+    measures: fitnessHistory(g, start, end).map((m) => ({
+      measure: m.measure, period: m.period, target: m.target, met_periods: m.met_periods, total_periods: m.total_periods,
+      // a yearly target is one period: how far along it is
+      total: m.period === 'year' ? (m.periods[0]?.value ?? 0) : null,
+    })),
+  })).filter((g) => g.measures.some((m) => m.total_periods > 0 || m.total !== null))
   return {
     year,
+    fitness_goals: fitness,
     movement: {
       active_days: activeDays,
       miles_run: r1(milesRun),

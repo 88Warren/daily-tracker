@@ -3,6 +3,7 @@ import { CardGrid } from '../components/CardGrid'
 import { useBodyMetrics, bodyItems } from '../components/BodyMetrics'
 import { useMonthlyTracking, trackingItems } from '../components/MonthlyTracking'
 import { useCustomGoals, customMonthItems } from '../components/CustomGoals'
+import { useFitnessGoals, fitnessMonthItems } from '../components/FitnessGoals'
 import { useBookLog, bookItems } from '../components/BookLog'
 import { MonthAlcohol } from '../components/MonthAlcohol'
 import { SettingsButton } from '../components/SettingsButton'
@@ -24,6 +25,7 @@ export function MonthView() {
   const body = useBodyMetrics()
   const tracking = useMonthlyTracking()
   const custom = useCustomGoals()
+  const fitness = useFitnessGoals()
   const books = useBookLog()
 
   return (
@@ -50,6 +52,7 @@ export function MonthView() {
           { id: 'month:alcohol', size: 'full', node: <MonthAlcohol /> },
           ...trackingItems(tracking),
           ...customMonthItems(custom),
+          ...fitnessMonthItems(fitness),
           ...bookItems(books),
         ]}
         loading={body.loading || tracking.loading || books.loading}

@@ -252,6 +252,30 @@ function initSchema(db: Database.Database): void {
     );
   `)
 
+  // Fitness goals: a run and/or walk goal with a distance target, a sessions target, or both, each over its own period.
+  // Progress is worked out from activity_entries, so manual, Garmin and Apple Health entries all count.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS fitness_goals (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      label       TEXT NOT NULL,
+      activities  TEXT NOT NULL,            -- 'Run', 'Walk' or 'Run,Walk'
+      min_km      REAL,                     -- optional: a session only counts at this distance or more
+      min_minutes REAL,                     -- optional: a session only counts at this time or more
+      sort_order  INTEGER NOT NULL DEFAULT 0,
+      created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS fitness_goal_measures (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      goal_id   INTEGER NOT NULL REFERENCES fitness_goals(id) ON DELETE CASCADE,
+      measure   TEXT NOT NULL CHECK (measure IN ('distance','sessions')),
+      period    TEXT NOT NULL CHECK (period IN ('day','week','month','year')),
+      target    REAL NOT NULL,              -- distance in km
+      UNIQUE(goal_id, measure, period)
+    );
+  `)
+  for (const col of ['remind_time TEXT', 'remind_days TEXT']) {
+    try { db.exec(`ALTER TABLE fitness_goals ADD COLUMN ${col}`) } catch { /* already exists */ }
+  }
   // Dashboard layout: card order per page ('order:today' ...) and hidden card ids ('hidden'), stored as JSON.
   db.exec(`
     CREATE TABLE IF NOT EXISTS ui_layout (

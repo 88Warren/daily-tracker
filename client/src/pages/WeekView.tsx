@@ -2,6 +2,7 @@ import React from 'react'
 import { CardGrid } from '../components/CardGrid'
 import { useWeeklyGoals, weeklyGoalItems } from '../components/WeeklyGoals'
 import { useCustomGoals, customWeekItems } from '../components/CustomGoals'
+import { useFitnessGoals, fitnessWeekItems } from '../components/FitnessGoals'
 import { SettingsButton } from '../components/SettingsButton'
 import { WeekAlcohol } from '../components/WeekAlcohol'
 import { useWellnessWeek, wellnessWeekItems } from '../components/WellnessCards'
@@ -22,6 +23,7 @@ const layoutStyle: React.CSSProperties = {
 export function WeekView() {
   const weekly = useWeeklyGoals()
   const custom = useCustomGoals()
+  const fitness = useFitnessGoals()
   const wellness = useWellnessWeek()
 
   const weekLabel = weekly.weekStart && weekly.weekEnd
@@ -54,6 +56,7 @@ export function WeekView() {
           ...wellnessWeekItems(wellness),
           { id: 'week:alcohol', size: 'full', node: <WeekAlcohol onChange={weekly.reload} /> },
           ...customWeekItems(custom),
+          ...fitnessWeekItems(fitness),
         ]}
         loading={weekly.loading}
       />

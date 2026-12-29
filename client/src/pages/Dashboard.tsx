@@ -1,10 +1,11 @@
-import React from 'react'
+import React, { useEffect } from 'react'
 import { CardGrid } from '../components/CardGrid'
 import type { CardItem } from '../components/CardGrid'
 import { useDailyHabits, habitItems } from '../components/DailyHabits'
 import { useFoodTotals, foodItems } from '../components/FoodSummary'
 import { useActivities, activityItems } from '../components/ActivityLog'
 import { useCustomGoals, customDayItems } from '../components/CustomGoals'
+import { useFitnessGoals, fitnessDayItems } from '../components/FitnessGoals'
 import { useWellness, wellnessItems } from '../components/WellnessCards'
 import { AlcoholLog } from '../components/AlcoholLog'
 import { SettingsButton } from '../components/SettingsButton'
@@ -37,6 +38,10 @@ export function Dashboard() {
   const food = useFoodTotals(today)
   const activities = useActivities(today)
   const custom = useCustomGoals()
+  const fitness = useFitnessGoals()
+  // A run or walk logged (or removed) here changes the progress on the run and walk goals
+  const reloadFitness = fitness.reload
+  useEffect(() => { reloadFitness() }, [activities.entries, reloadFitness])
   const wellness = useWellness(today)
 
   // The default order; the saved layout (if any) takes over from here
@@ -49,6 +54,7 @@ export function Dashboard() {
     ...activityItems(activities),
     ...wellnessItems(wellness),
     ...customDayItems(custom),
+    ...fitnessDayItems(fitness),
   ]
 
   return (

@@ -9,6 +9,7 @@ import { authEnabled, missingAuthConfig } from './auth/config'
 import logsRouter from './routes/logs'
 import goalsRouter from './routes/goals'
 import customGoalsRouter from './routes/custom-goals'
+import fitnessGoalsRouter from './routes/fitness-goals'
 import builtinGoalsRouter from './routes/builtin-goals'
 import layoutRouter from './routes/layout'
 import metricsRouter from './routes/metrics'
@@ -92,6 +93,7 @@ app.use('/api',             requireUser)
 app.use('/api/logs',        logsRouter)
 app.use('/api/goals',       goalsRouter)
 app.use('/api/custom-goals', customGoalsRouter)
+app.use('/api/fitness-goals', fitnessGoalsRouter)
 app.use('/api/builtin-goals', builtinGoalsRouter)
 app.use('/api/layout',      layoutRouter)
 app.use('/api/metrics',     metricsRouter)

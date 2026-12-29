@@ -58,12 +58,7 @@ Last updated: 15 Dec 2026. All data is imported into production via the CSV impo
    - Decide how the target is set and met for each type (for example, a weekly count, a daily amount, or both), and how this shows on the cards and in the Week, Month and Year views.
    - Let a goal combine types (for example count and amount) as item 6 describes, so the templates here are starting points and not a single fixed choice.
    - Related to items 1 and 6: this decides the base fields of a goal, and item 6 adds optional extras on top.
-8. **Fitness goals: distance, sessions, or both per timescale**
-   - Let a fitness goal be set as a distance, a number of sessions, or both, over a chosen timescale (for example, 50 km a month, 3 sessions a week, or 3 sessions a week and 20 km a month).
-   - Decide the timescale options (day, week, month, year, or a custom date range) and whether a goal with both measures needs each one met or just one.
-   - Show progress for each measure on the cards and in the Week, Month and Year views, and in the Year in review.
-   - Distance should follow the miles or km setting (built; see README, "Units"). Garmin runs and walks could fill both measures automatically (item 4).
-   - Related to item 7: this is the fitness version of the amount and count choice.
+
 ## Suggested (agreed, to look at tomorrow)
 
 - **Tests**: add server tests for goal handling once item 1 is decided (`npm test --workspace=server`). The CSV import has tests.

@@ -10,6 +10,7 @@ import { btnGold, btnGoldOutline } from '../styles/buttons'
 import type { CustomGoal, CustomGoalInput, GoalDirection, GoalInputType, GoalPeriod } from '../types'
 import { useUnits } from './UnitsContext'
 import { useWeightEntry } from './WeightInput'
+import { AddFitnessGoal, FITNESS_SUGGESTIONS } from './FitnessGoals'
 import { fromMiles, toMiles, isMilesUnit, distanceLabel } from '../utils/units'
 
 type Create = (input: CustomGoalInput & { period: GoalPeriod; label: string; target: number }) => Promise<{ id: number }>
@@ -57,6 +58,7 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
   const showBuiltIns = !!user && !user.isOwner
   const [features, setFeatures] = useState<BuiltInFeature[] | null>(null)
   const [builtinKey, setBuiltinKey] = useState<string | null>(null)
+  const [fitnessKey, setFitnessKey] = useState<'run' | 'walk' | 'both' | null>(null)
   const [builtinValues, setBuiltinValues] = useState<Record<string, string>>({})
   const [builtinReminder, setBuiltinReminder] = useState<ReminderValue>({ time: null, days: null })
   useEffect(() => {
@@ -90,6 +92,8 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
   const shownUnit = (u: string) => (isMilesUnit(u) && km ? 'km' : u)
   function start(t?: GoalTemplate) {
     setBuiltinKey(null)
+    setFitnessKey(t?.fitness ?? null)
+    if (t?.fitness) { setStep('setup'); return }
     if (t?.builtin) {
       const f = features?.find((x) => x.key === t.builtin)
       if (!f) return
@@ -252,6 +256,9 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
     )
   }
 
+  if (fitnessKey) {
+    return <AddFitnessGoal start={FITNESS_SUGGESTIONS[fitnessKey]} onDone={onDone} onBack={() => { setFitnessKey(null); setStep('pick') }} />
+  }
   if (feature) {
     const parsed = feature.targets.map((x) => {
       const raw = (builtinValues[x.id] ?? '').trim()

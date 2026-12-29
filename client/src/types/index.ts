@@ -535,3 +535,52 @@ export interface UsedExercise {
   last_kg: number | null
   last_reps: number | null
 }
+
+// ── Fitness goals (run and walk: distance, sessions, or both) ─────────────────
+export type FitnessActivity = 'Run' | 'Walk'
+export type FitnessMeasureKind = 'distance' | 'sessions'
+
+export interface FitnessMeasure {
+  id: number
+  measure: FitnessMeasureKind
+  period: GoalPeriod
+  /** distance in km, sessions as a whole number */
+  target: number
+  current: number
+  met: boolean
+}
+
+export interface FitnessGoal {
+  id: number
+  label: string
+  activities: FitnessActivity[]
+  min_km: number | null
+  min_minutes: number | null
+  remind_time: string | null
+  remind_days: string | null
+  measures: FitnessMeasure[]
+  /** every measure is met */
+  met: boolean
+}
+
+export interface FitnessGoalInput {
+  label: string
+  activities: FitnessActivity[]
+  min_km?: number | null
+  min_minutes?: number | null
+  remind_time?: string | null
+  remind_days?: string | null
+  measures: Array<{ measure: FitnessMeasureKind; period: GoalPeriod; target: number }>
+}
+
+export interface FitnessHistoryPeriod { start: string; end: string; value: number; met: boolean; complete: boolean }
+export interface FitnessMeasureHistory {
+  id: number
+  measure: FitnessMeasureKind
+  period: GoalPeriod
+  target: number
+  periods: FitnessHistoryPeriod[]
+  met_periods: number
+  total_periods: number
+}
+export interface FitnessGoalHistory { id: number; label: string; activities: FitnessActivity[]; measures: FitnessMeasureHistory[] }

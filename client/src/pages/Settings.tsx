@@ -19,6 +19,7 @@ import { TrackersSettings } from '../components/TrackersSettings'
 import { BuiltInTrackersSettings } from '../components/BuiltInTrackersSettings'
 import { useTrackers } from '../components/TrackersContext'
 import { AddGoalFlow } from '../components/AddGoalFlow'
+import { FitnessGoalsSettings } from '../components/FitnessGoals'
 import { ReminderFields } from '../components/ReminderFields'
 import { getBackupInfo, runBackupNow } from '../api/backup'
 import type { BackupInfo } from '../api/backup'
@@ -99,6 +100,7 @@ export function Settings() {
   const trackers = useTrackers()
   // Bumped when a built-in tracker is added, changed or removed, so lists that show them reload
   const [builtInVersion, setBuiltInVersion] = useState(0)
+  const [fitnessVersion, setFitnessVersion] = useState(0)
   // The saved list is taken again whenever it changes, so adding a tracker is never undone by a later Save
   useEffect(() => { if (layout.ready) setHiddenIds(new Set(layout.hidden)) }, [layout.ready, layout.hidden])
 
@@ -251,6 +253,7 @@ export function Settings() {
   const handleCreate = createCustomGoal
   async function handleAddDone() {
     setAddPeriod(null)
+    setFitnessVersion((v) => v + 1)
     await Promise.all([reloadCustom(), refreshBuiltIns()])
   }
   /** After a built-in tracker was switched on, changed or off: its cards, trackers and yearly goals have changed on the server. */
@@ -387,6 +390,7 @@ export function Settings() {
               onToggleHidden={toggleHidden}
               emptyText="No goals yet. Add your first one."
             />
+            <FitnessGoalsSettings version={fitnessVersion} />
             <CardActions noun="goals" status={status.goals} onAdd={() => setAddPeriod('day')} onSave={saveGoals} />
           </Card>
           {/* ── Built-in trackers this account has switched on ── */}

@@ -95,6 +95,19 @@ Settings > Appearance has **Distance** (miles or kilometres) and **Weight** (kg,
 - **Pasted notes** read a unit if one is written ("62.1kg", "137lb", "9st 11lb", "5km", "3.1mi") and use the chosen unit for a bare number.
 - **Not converted:** CSV import and export keep their fixed units (km and kg, named in the column headers), so old files still import. Drinks stay in ml, pints and UK units. Your own amount goals keep the unit you typed for them; a suggested distance goal ("Cycle 20 miles") is offered in km to someone using km. Garmin and Apple Health are converted to km when they arrive.
 
+## Run and walk goals
+
+Add one from **Settings > Your goals > Add goal > Fitness** ("Run", "Walk" or "Run or walk"). These are separate from the built-in Run and Walk goals, which are not changed.
+
+- **Targets:** a goal has one or more targets. Each is a distance or a number of sessions, over its own day, week, month or year. For example, 3 sessions a week and 20 km a month. Use each measure only once for the same timescale.
+- **Met:** a goal is met only when every one of its targets is met.
+- **What counts:** the activities you pick (runs, walks or both). Typed-in, Garmin and Apple Health entries all count, and an entry linked between them counts once. A session is any logged run or walk, whatever its time or distance, unless you set a minimum distance or time on the goal.
+- **Where it shows:** a card on Today, Week and Month for the targets of that timescale (yearly targets show on the Month page). Each target has a bar chart on History and the Year page, with how many weeks, months or days met it. The Year in review lists how many periods each target was met.
+- **Goals added part-way through:** days, weeks and months that ended before the goal was made are not counted as missed.
+- **Reminders:** optional time and weekdays. No reminder is sent once every target is met or a run or walk is logged that day.
+- **Units:** distances are stored in km and shown in your miles or km setting.
+- **Where it is stored:** `fitness_goals` and `fitness_goal_measures`; the API is `/api/fitness-goals`.
+
 ## Year in review
 
 `/review` (linked from the Year view) shows a year at a glance and can play it as a story, like Spotify Wrapped. Pick the year with the arrows; the current year shows "so far".
