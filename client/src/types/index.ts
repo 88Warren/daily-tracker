@@ -407,6 +407,9 @@ export interface AppSettings {
   track_food?: number
   track_water?: number
   track_workouts?: number
+  /** How distances and weights are shown. Not set means miles and kg. */
+  distance_unit?: 'mi' | 'km'
+  weight_unit?: 'kg' | 'lb' | 'st'
 }
 
 export interface AppSettingsResponse {

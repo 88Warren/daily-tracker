@@ -5,12 +5,20 @@ import type { BuiltInFeature } from '../api/builtinGoals'
 import { ReminderFields } from './ReminderFields'
 import type { ReminderValue } from './ReminderFields'
 import { btnGold, btnGoldOutline, cardTitle } from '../styles/buttons'
+import { useUnits } from './UnitsContext'
+import { fromMiles, toMiles, isMilesUnit, distanceLabel } from '../utils/units'
+import type { DistanceUnit } from '../utils/units'
 
 const num = (v: number) => String(Math.round(v * 10) / 10)
 
-function summary(f: BuiltInFeature): string {
+// Run and walk targets are kept in miles: shown and typed in the chosen distance unit
+const shown = (unit: string, n: number, d: DistanceUnit) => (isMilesUnit(unit) ? Math.round(fromMiles(n, d) * 10) / 10 : n)
+const labelOf = (unit: string, label: string, d: DistanceUnit) => (isMilesUnit(unit) ? distanceLabel(label, d) : label)
+const unitOf = (unit: string, d: DistanceUnit) => (isMilesUnit(unit) && d === 'km' ? 'km' : unit)
+
+function summary(f: BuiltInFeature, d: DistanceUnit): string {
   const set = f.targets.filter((t) => t.value !== null)
-  const parts = set.map((t) => `${t.label}: ${num(t.value as number)}`)
+  const parts = set.map((t) => `${labelOf(t.unit, t.label, d)}: ${num(shown(t.unit, t.value as number, d))}`)
   if (f.reminder.time) parts.push(`reminder ${f.reminder.time}`)
   return parts.length ? parts.join(' · ') : 'No goal set'
 }
@@ -45,10 +53,11 @@ function Row({ feature, onChanged }: { feature: BuiltInFeature; onChanged: () =>
   const [reminder, setReminder] = useState<ReminderValue>({ time: null, days: null })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const { distance } = useUnits()
 
   function toggle() {
     if (!open) {
-      setValues(Object.fromEntries(feature.targets.map((t) => [t.id, t.value === null ? '' : String(t.value)])))
+      setValues(Object.fromEntries(feature.targets.map((t) => [t.id, t.value === null ? '' : String(shown(t.unit, t.value, distance))])))
       setReminder(feature.reminder)
     }
     setOpen((o) => !o)
@@ -60,7 +69,7 @@ function Row({ feature, onChanged }: { feature: BuiltInFeature; onChanged: () =>
       const body: Record<string, number | null> = {}
       for (const t of feature.targets) {
         const raw = (values[t.id] ?? '').trim()
-        body[t.id] = raw === '' ? null : Number(raw)
+        body[t.id] = raw === '' ? null : isMilesUnit(t.unit) ? toMiles(Number(raw), distance) : Number(raw)
       }
       await enableBuiltInGoal(feature.key, body, reminder.time ? { time: reminder.time, days: reminder.days } : { time: null })
       await onChanged()
@@ -92,7 +101,7 @@ function Row({ feature, onChanged }: { feature: BuiltInFeature; onChanged: () =>
       >
         <span style={{ minWidth: 0 }}>
           <span style={{ display: 'block', fontSize: 'var(--text-base)', fontWeight: 600 }}>{feature.label}</span>
-          <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginTop: 2 }}>{summary(feature)}</span>
+          <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginTop: 2 }}>{summary(feature, distance)}</span>
         </span>
         <span aria-hidden style={{ color: 'var(--color-text-muted)', flexShrink: 0, transform: open ? 'rotate(180deg)' : 'none', transition: 'transform var(--transition-fast)' }}>▾</span>
       </button>
@@ -100,14 +109,14 @@ function Row({ feature, onChanged }: { feature: BuiltInFeature; onChanged: () =>
         <div style={{ padding: '0 14px 14px', display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
           {feature.targets.map((t) => (
             <label key={t.id} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>{t.label}{t.optional ? ' (optional)' : ''}</span>
+              <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>{labelOf(t.unit, t.label, distance)}{t.optional ? ' (optional)' : ''}</span>
               <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <input
                   type="number" min={0} inputMode="decimal" value={values[t.id] ?? ''} placeholder={t.optional ? 'No goal' : ''}
                   onChange={(e) => setValues((v) => ({ ...v, [t.id]: e.target.value }))}
                   style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', fontSize: 'var(--text-base)', backgroundColor: 'var(--color-bg)', color: 'var(--color-text-primary)', fontFamily: 'var(--font-sans)' }}
                 />
-                <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)', flexShrink: 0 }}>{t.unit}</span>
+                <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)', flexShrink: 0 }}>{unitOf(t.unit, distance)}</span>
               </span>
             </label>
           ))}

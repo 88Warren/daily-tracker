@@ -79,6 +79,16 @@ To restore: stop the app, copy the backup file over `tracker.db`, delete `tracke
 
 ---
 
+## Units
+
+Settings > Appearance has **Distance** (miles or kilometres) and **Weight** (kg, lb, or stone and pounds), saved per account. A new account starts on km and kg; the original account stays on miles and kg until changed.
+
+- **Stored data never changes.** Distances are stored in km and weights in kg. The run and walk goal targets and totals are kept in miles on the server, as before. The setting only changes what is shown and what you type in, so switching back and forth is safe.
+- **Where it applies:** run and walk cards on Today, the weekly run and walk goals, yearly distance goals, History charts and goal bars, Add past data (forms and pasted notes), Settings targets and Add goal, body weight cards and charts, body weight goals, gym lifts in the workout builder and History, and the Year in review.
+- **Lifts** use kg, or lb for anyone on lb or stone (stone is not used for lifting).
+- **Pasted notes** read a unit if one is written ("62.1kg", "137lb", "9st 11lb", "5km", "3.1mi") and use the chosen unit for a bare number.
+- **Not converted:** CSV import and export keep their fixed units (km and kg, named in the column headers), so old files still import. Drinks stay in ml, pints and UK units. Your own amount goals keep the unit you typed for them; a suggested distance goal ("Cycle 20 miles") is offered in km to someone using km. Garmin and Apple Health are converted to km when they arrive.
+
 ## Year in review
 
 `/review` (linked from the Year view) shows a year at a glance and can play it as a story, like Spotify Wrapped. Pick the year with the arrows; the current year shows "so far".

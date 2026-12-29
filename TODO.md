@@ -74,21 +74,15 @@ Last updated: 15 Dec 2026. All data is imported into production via the CSV impo
    - Let a goal combine types (for example count and amount) as item 7 describes, so the templates here are starting points and not a single fixed choice.
    - Related to items 1 and 7: this decides the base fields of a goal, and item 7 adds optional extras on top.
 9. **Imperial or metric units option**
-   - Add a setting (per user, probably on the Profile or Settings page) to switch between imperial and metric for distance, weight and any other measured amounts.
-   - Decide how values are stored (for example, always metric in the database and converted on display) so switching doesn't change or lose existing data.
-   - Apply the setting everywhere units show: daily cards, goals and targets, charts, the 5K times and Year in review, CSV import and export, and synced Garmin data.
-   - Related to item 8: custom goals with an amount need a unit that follows the setting where it makes sense.
+   - Built: Settings > Appearance has Distance (miles or km) and Weight (kg, lb, or stone and pounds), per account. New accounts start on km and kg; the original account stays on miles and kg. Stored data is unchanged (km and kg; run and walk goals in miles), only what is shown and typed changes. See README, "Units".
+   - Still to do: check it on the phone, especially the two stone and pound boxes on the weight cards. CSV import and export, drinks, and the units of your own amount goals were left as they are on purpose.
 10. **Fitness goals: distance, sessions, or both per timescale**
    - Let a fitness goal be set as a distance, a number of sessions, or both, over a chosen timescale (for example, 50 km a month, 3 sessions a week, or 3 sessions a week and 20 km a month).
    - Decide the timescale options (day, week, month, year, or a custom date range) and whether a goal with both measures needs each one met or just one.
    - Show progress for each measure on the cards and in the Week, Month and Year views, and in the Year in review.
    - Distance should follow the imperial or metric setting (item 9). Garmin runs and walks could fill both measures automatically (item 4).
    - Related to item 8: this is the fitness version of the amount and count choice.
-11. **Rename two goals**
-   - Change "Sleep early" to "Go to bed early".
-   - Change "Trash" to "Bins".
-   - Check every place the names show (daily cards, Week, Month and Year views, Year in review, reminders, CSV import and export headers, README) so existing data and imports still match after the rename.
-12. **Food tracker: search for a food**
+11. **Food tracker: search for a food**
    - Add a search box to Add food so you can find a food by name when you don't know the quantity or have no barcode. Today food can be found by barcode scan (Open Food Facts) or by typing the start of a name you have logged before.
    - Decide where results come from: foods already logged, saved meals and recipes, and probably Open Food Facts's text search (the same database the barcode scan uses, so no new account). Check what it gives for calories and protein, and how complete it is for UK foods and branded products.
    - Let a result be added with a default portion (for example, per 100 g or a stated serving), and make the quantity easy to change afterwards (grams, millilitres or number of items), with the calories and protein updating as it changes.

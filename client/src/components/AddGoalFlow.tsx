@@ -8,6 +8,9 @@ import { ReminderFields, defaultReminder } from './ReminderFields'
 import type { ReminderValue } from './ReminderFields'
 import { btnGold, btnGoldOutline } from '../styles/buttons'
 import type { CustomGoal, CustomGoalInput, GoalDirection, GoalInputType, GoalPeriod } from '../types'
+import { useUnits } from './UnitsContext'
+import { useWeightEntry } from './WeightInput'
+import { fromMiles, toMiles, isMilesUnit, distanceLabel } from '../utils/units'
 
 type Create = (input: CustomGoalInput & { period: GoalPeriod; label: string; target: number }) => Promise<{ id: number }>
 
@@ -78,14 +81,23 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
   const [dailyOverride, setDailyOverride] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
-
+  // Distances: built-in run and walk targets are kept in miles. Weights are kept in kg.
+  const units = useUnits()
+  const weightEntry = useWeightEntry()
+  const km = units.distance === 'km'
+  const shownTarget = (u: string, n: number) => (isMilesUnit(u) ? Math.round(fromMiles(n, units.distance) * 10) / 10 : n)
+  const savedTarget = (u: string, n: number) => (isMilesUnit(u) ? toMiles(n, units.distance) : n)
+  const shownUnit = (u: string) => (isMilesUnit(u) && km ? 'km' : u)
   function start(t?: GoalTemplate) {
     setBuiltinKey(null)
     if (t?.builtin) {
       const f = features?.find((x) => x.key === t.builtin)
       if (!f) return
       setBuiltinKey(f.key)
-      setBuiltinValues(Object.fromEntries(f.targets.map((x) => [x.id, String(x.value ?? x.default ?? '')])))
+      setBuiltinValues(Object.fromEntries(f.targets.map((x) => {
+        const n = x.value ?? x.default
+        return [x.id, n == null ? '' : String(shownTarget(x.unit, n))]
+      })))
       setBuiltinReminder({ time: null, days: null })
       setFailed(false)
       setStep('setup')
@@ -93,12 +105,15 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
     }
     const type = t?.input_type ?? 'counter'
     setLabel(t?.label ?? '')
-    setUnit(t?.unit ?? '')
+    // A suggestion in miles ("Cycle 20 miles") becomes km for someone using km. Your own goals keep the unit you give them.
+    const kmSuggestion = !!t && isMilesUnit(t.unit) && km
+    setUnit(kmSuggestion ? 'km' : t?.unit ?? '')
     // A suggestion brings its own sensible repeat; a custom goal keeps the card's
     setChosenPeriod(t?.period ?? period)
     setInputType(type)
     setDirection(t?.direction ?? 'above')
-    setTarget(t ? (t.target > 0 ? String(t.target) : '') : '1')
+    setTarget(t ? (t.target > 0 ? String(kmSuggestion ? Math.round(fromMiles(t.target, 'km')) : t.target) : '') : '1')
+    weightEntry.clear()
     setAmountStep(String(t?.step ?? 1))
     setQuitSince(todayIso())
     setFedBy('')
@@ -136,7 +151,7 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
     }))
     .filter((c) => c.goals.length > 0)
 
-  const targetNum = parseFloat(target)
+  const targetNum = inputType === 'weight' ? (weightEntry.kg ?? NaN) : parseFloat(target)
   const stepNum = parseFloat(amountStep)
   const fedGoal = !special && chosenPeriod === 'year' && fedBy !== ''
   // What the shorter goals would be, worked out from this one. Yes/no goals count days, so a daily one is 1.
@@ -249,7 +264,7 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
       try {
         await enableBuiltInGoal(
           feature!.key,
-          Object.fromEntries(parsed.map((p) => [p.target.id, p.n])),
+          Object.fromEntries(parsed.map((p) => [p.target.id, p.n === null ? null : savedTarget(p.target.unit, p.n)])),
           builtinReminder.time ? { time: builtinReminder.time, days: builtinReminder.days } : undefined,
         )
         onDone()
@@ -266,13 +281,13 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
         </div>
         {parsed.map(({ target: x }) => (
           <label key={x.id} style={fieldStyle}>
-            <span style={fieldLabel}>{x.label}{x.optional ? ' (optional)' : ''}</span>
+            <span style={fieldLabel}>{isMilesUnit(x.unit) ? distanceLabel(x.label, units.distance) : x.label}{x.optional ? ' (optional)' : ''}</span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <input
                 type="number" value={builtinValues[x.id] ?? ''} min={0} inputMode="decimal" placeholder={x.optional ? 'No goal' : ''}
                 aria-label={x.label} onChange={(e) => setBuiltinValues((v) => ({ ...v, [x.id]: e.target.value }))} style={inputStyle}
               />
-              <span style={{ ...muted, flexShrink: 0 }}>{x.unit}</span>
+              <span style={{ ...muted, flexShrink: 0 }}>{shownUnit(x.unit)}</span>
             </div>
           </label>
         ))}
@@ -343,8 +358,8 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
 
       {inputType === 'weight' && (
         <label style={fieldStyle}>
-          <span style={fieldLabel}>Target weight (kg)</span>
-          <input type="number" value={target} min={0} inputMode="decimal" placeholder="e.g. 75" onChange={(e) => setTarget(e.target.value)} style={inputStyle} />
+          <span style={fieldLabel}>Target weight ({units.weight === 'st' ? 'st, lb' : units.weight})</span>
+          {weightEntry.fields({ style: inputStyle, label: 'Target weight' })}
           <span style={{ ...muted, fontSize: 'var(--text-xs)' }}>Progress is measured from your latest logged weight. Log your weight on the goal card.</span>
         </label>
       )}

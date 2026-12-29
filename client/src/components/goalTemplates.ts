@@ -57,7 +57,7 @@ export const TEMPLATE_CATEGORIES: TemplateCategory[] = [
     colour: '#A8D8D0',
     goals: [
       t('Wake up early', 'day', 'toggle', 1, ''),
-      t('Sleep early', 'day', 'toggle', 1, ''),
+      t('Go to bed early', 'day', 'toggle', 1, ''),
       t('Sleep', 'day', 'value', 8, 'hours'),
       t('Eat breakfast', 'day', 'toggle', 1, ''),
       built('Drink water', 'water'),
@@ -143,7 +143,7 @@ export const TEMPLATE_CATEGORIES: TemplateCategory[] = [
       t('Laundry', 'week', 'counter', 2, 'loads'),
       t('Water plants', 'week', 'counter', 2, 'times'),
       t('Feed pet', 'day', 'counter', 2, 'meals'),
-      t('Take out trash', 'week', 'counter', 2, 'times'),
+      t('Take out bins', 'week', 'counter', 2, 'times'),
       t('Grocery shop', 'week', 'counter', 1, 'trips'),
       t('Pay bills', 'month', 'counter', 1, 'times'),
     ],

@@ -6,9 +6,8 @@ import type { CardItem } from './CardGrid'
 import { getActivities, addActivity, deleteActivity } from '../api/activities'
 import { btnGold, btnGoldOutline, cardTitle } from '../styles/buttons'
 import type { ActivityEntry } from '../types'
-
-const MILES_TO_KM = 1.60934
-
+import { useUnits } from './UnitsContext'
+import { fromKm, toKm, distanceWord } from '../utils/units'
 type ActivityType = 'Run' | 'Walk'
 
 export function useActivities(date: string) {
@@ -37,10 +36,9 @@ export function useActivities(date: string) {
     if (latest) await remove(latest.id)
   }
 
-  /** Logs one run or walk. minutes is how long it took (0 when not given). */
-  async function add(type: ActivityType, miles: number, minutes = 0) {
-    if (pending.has(type) || !(miles > 0)) return
-    const km = parseFloat((miles * MILES_TO_KM).toFixed(3))
+  /** Logs one run or walk, with the distance in km. minutes is how long it took (0 when not given). */
+  async function add(type: ActivityType, km: number, minutes = 0) {
+    if (pending.has(type) || !(km > 0)) return
     const optimistic: ActivityEntry = {
       id: -Date.now(), date, type, km, minutes,
       created_at: new Date().toISOString(),
@@ -68,9 +66,9 @@ export function activityItems(a: ActivitiesState): CardItem[] {
     node: (
       <ActivityCard
         type={type}
-        miles={a.entries.filter((e) => e.type === type).reduce((s, e) => s + e.km / MILES_TO_KM, 0)}
+        km={a.entries.filter((e) => e.type === type).reduce((s, e) => s + e.km, 0)}
         isPending={a.pending.has(type)}
-        onAdd={(miles, minutes) => a.add(type, miles, minutes)}
+        onAdd={(km, minutes) => a.add(type, km, minutes)}
         onRemoveLatest={() => a.removeLatest(type)}
       />
     ),
@@ -101,18 +99,20 @@ const fieldStyle: React.CSSProperties = {
 }
 const fieldLabel: React.CSSProperties = { display: 'block', fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }
 
-/** Form for one run or walk: decimal miles, plus the time for a run. */
+/** Form for one run or walk: the distance in the chosen unit, plus the time for a run. Saves km. */
 function AddActivityModal({ type, open, onClose, onSave }: {
   type: ActivityType
   open: boolean
   onClose: () => void
-  onSave: (miles: number, minutes: number) => void
+  onSave: (km: number, minutes: number) => void
 }) {
+  const { distance: unit } = useUnits()
   const [miles, setMiles] = useState('')
   const [time, setTime] = useState('')
   const milesNum = parseFloat(miles)
   const minutes = type === 'Run' ? parseTime(time) : 0
-  const milesOk = Number.isFinite(milesNum) && milesNum > 0 && milesNum <= 100
+  // Up to about 100 miles either way
+  const milesOk = Number.isFinite(milesNum) && milesNum > 0 && milesNum <= (unit === 'km' ? 160 : 100)
   const canSave = milesOk && minutes !== null
 
   function close() {
@@ -122,14 +122,14 @@ function AddActivityModal({ type, open, onClose, onSave }: {
   }
   function save() {
     if (!canSave) return
-    onSave(Math.round(milesNum * 100) / 100, minutes ?? 0)
+    onSave(toKm(Math.round(milesNum * 100) / 100, unit), minutes ?? 0)
     close()
   }
 
   return (
     <Modal open={open} onClose={close} title={`Add a ${type.toLowerCase()}`}>
       <label style={fieldLabel}>
-        Miles
+        {unit === 'km' ? 'Kilometres' : 'Miles'}
         <input
           type="number"
           inputMode="decimal"
@@ -138,7 +138,7 @@ function AddActivityModal({ type, open, onClose, onSave }: {
           value={miles}
           onChange={(e) => setMiles(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') save() }}
-          placeholder="e.g. 3.1"
+          placeholder={unit === 'km' ? 'e.g. 5' : 'e.g. 3.1'}
           style={fieldStyle}
           autoFocus
         />
@@ -172,27 +172,29 @@ function AddActivityModal({ type, open, onClose, onSave }: {
   )
 }
 
-function ActivityCard({ type, miles, isPending, onAdd, onRemoveLatest }: {
+function ActivityCard({ type, km, isPending, onAdd, onRemoveLatest }: {
   type: ActivityType
-  miles: number
+  km: number
   isPending: boolean
-  onAdd: (miles: number, minutes: number) => void
+  onAdd: (km: number, minutes: number) => void
   onRemoveLatest: () => void
 }) {
   const [adding, setAdding] = useState(false)
-  const cantDecrease = isPending || miles === 0
+  const { distance: unit } = useUnits()
+  const cantDecrease = isPending || km === 0
   return (
     <Card style={{ display: 'flex', flexDirection: 'column', opacity: isPending ? 0.65 : 1, transition: 'opacity var(--transition-fast)' }}>
       <div style={{ padding: '10px 0 12px' }}>
         <span style={cardTitle}>{type}</span>
       </div>
 
-      {/* Run and walk goals are weekly, so today just shows the miles logged.
+      {/* Run and walk goals are weekly, so today just shows the distance logged.
           Same height as a progress ring, with the number scaled to match it. */}
-      <div style={{ height: RING_SIZE, display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 14 }}>
+      <div style={{ height: RING_SIZE, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', marginBottom: 14 }}>
         <span style={{ fontSize: Math.round(RING_SIZE * 0.55), fontWeight: 700, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>
-          {parseFloat(miles.toFixed(1))}
+          {parseFloat(fromKm(km, unit).toFixed(1))}
         </span>
+        <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)', marginTop: 4 }}>{distanceWord(unit)}</span>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 8 }}>

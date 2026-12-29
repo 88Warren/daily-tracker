@@ -97,7 +97,7 @@ describe('separate data per user', () => {
     // Owner: the usual defaults. New user: nothing but a theme.
     const ownerSettings = (await owner.get('/api/settings')).body.settings
     expect(ownerSettings.kcal_target).toBe(2200)
-    expect((await user.get('/api/settings')).body.settings).toEqual({ theme: 'light', track_food: 0, track_water: 0, track_workouts: 0 })
+    expect((await user.get('/api/settings')).body.settings).toEqual({ theme: 'light', track_food: 0, track_water: 0, track_workouts: 0, distance_unit: 'km', weight_unit: 'kg' })
     expect((await owner.get('/api/layout')).body.hidden).toEqual([])
     expect((await user.get('/api/layout')).body.hidden).toContain('day:calories')
 
@@ -258,7 +258,7 @@ describe('local test sign-in', () => {
     expect((await agent.post('/api/auth/dev-login').send({ email: 'nope' })).status).toBe(400)
     expect((await agent.post('/api/auth/dev-login').send({ email: 'Tester@Example.com' })).status).toBe(200)
     expect((await agent.get('/api/auth/me')).body.user).toMatchObject({ email: 'tester@example.com', isOwner: false })
-    expect((await agent.get('/api/settings')).body.settings).toEqual({ theme: 'light', track_food: 0, track_water: 0, track_workouts: 0 })
+    expect((await agent.get('/api/settings')).body.settings).toEqual({ theme: 'light', track_food: 0, track_water: 0, track_workouts: 0, distance_unit: 'km', weight_unit: 'kg' })
   })
 
   it('is refused in production', async () => {

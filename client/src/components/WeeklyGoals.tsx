@@ -8,6 +8,8 @@ import { getDrinks } from '../api/drinks'
 import { cardTitle } from '../styles/buttons'
 import { format } from 'date-fns'
 import type { WeeklyGoal } from '../types'
+import { useUnits } from './UnitsContext'
+import { fromMiles, isMilesUnit, distanceLabel } from '../utils/units'
 
 const DRINK_FREE_TARGET = 7
 
@@ -44,10 +46,19 @@ export function weeklyGoalItems(w: WeeklyGoalsState): CardItem[] {
   return [
     ...w.goals.map((g) => ({
       id: `week:${g.goal_key}`,
-      node: <RingCard label={g.label} value={g.current} target={g.target} />,
+      node: isMilesUnit(g.unit)
+        ? <DistanceRingCard label={g.label} miles={g.current} targetMiles={g.target} />
+        : <RingCard label={g.label} value={g.current} target={g.target} />,
     })),
     { id: 'week:drink_free', node: <RingCard label="Drink-free days" value={w.drinkFreeDays} target={DRINK_FREE_TARGET} /> },
   ]
+}
+
+/** Run and walk goals: the server keeps them in miles, so they are converted for someone using km. */
+function DistanceRingCard({ label, miles, targetMiles }: { label: string; miles: number; targetMiles: number }) {
+  const { distance } = useUnits()
+  const target = fromMiles(targetMiles, distance)
+  return <RingCard label={distanceLabel(label, distance)} value={fromMiles(miles, distance)} target={Math.round(target * 10) / 10} />
 }
 
 function RingCard({ label, value, target }: { label: string; value: number; target: number }) {

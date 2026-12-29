@@ -8,6 +8,7 @@ import {
 } from '../api/review'
 import type { ExternalYear, ServiceDef, ServiceValues, YearSummary } from '../api/review'
 import { buildSections } from '../utils/yearReview'
+import { useUnits } from '../components/UnitsContext'
 import { btnGold, btnGoldOutline, cardTitle } from '../styles/buttons'
 
 const layoutStyle: React.CSSProperties = {
@@ -46,7 +47,8 @@ export function YearReview() {
   useEffect(() => { load(year) }, [year])
   useEffect(() => { getReviewServices().then(setServices).catch(() => {}) }, [])
 
-  const sections = buildSections(year, summary, ext, extPrev)
+  const units = useUnits()
+  const sections = buildSections(year, summary, ext, extPrev, units)
   const partial = year >= thisYear
 
   return (

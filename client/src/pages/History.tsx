@@ -18,12 +18,11 @@ import { getBooks } from '../api/books'
 import { getCustomGoals, getCustomGoalHistory } from '../api/customGoals'
 import type { CustomGoalHistory } from '../api/customGoals'
 import { useAuth } from '../components/AuthContext'
+import { useUnits } from '../components/UnitsContext'
+import { fromKm, fromMiles, isMilesUnit, distanceLabel, distanceWord, distanceShort, weightScale, liftScale, formatLift, trim } from '../utils/units'
 import type { TrendsResponse, TrendPoint, LiftPoint, YearlyGoal, WorkoutDay, WorkoutSet, ParkrunEntry, Book } from '../types'
 
 type RangeMode = 'month' | 'quarter' | 'year'
-
-// Distances are stored in km and shown in miles
-const KM_PER_MILE = 1.609344
 
 function getRangeBounds(mode: RangeMode, ref: Date): { start: string; end: string; label: string } {
   if (mode === 'month') {
@@ -58,6 +57,15 @@ export function History() {
  * fixedMode="year"): no period selector or past-data import, and `header` is shown at the top.
  */
 export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; header?: React.ReactNode }) {
+  const units = useUnits()
+  /** A run or walk goal (kept in miles) with its amounts and label in the chosen distance unit. */
+  const toDistance = (g: YearlyGoal): YearlyGoal => {
+    const c = (v: number | null) => (v === null ? null : Math.round(fromMiles(v, units.distance) * 10) / 10)
+    return {
+      ...g, label: distanceLabel(g.label, units.distance), unit: distanceShort(units.distance) === 'mi' ? g.unit : 'km',
+      target: c(g.target) as number, current: c(g.current) as number, q1: c(g.q1), q2: c(g.q2), q3: c(g.q3), q4: c(g.q4),
+    }
+  }
   const [mode, setMode]       = useState<RangeMode>(fixedMode ?? 'month')
   const [ref, setRef]         = useState(new Date())
   const [data, setData]       = useState<TrendsResponse | null>(null)
@@ -210,9 +218,12 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
             <Card>
               <PanelHeader title={mode === 'year' ? `${ref.getFullYear()} Goals` : mode === 'quarter' ? `Goals, Q${getQuarter(ref)} ${ref.getFullYear()}` : `Goals, ${label}`} />
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)', paddingTop: 'var(--space-2)' }}>
-                {yearly.map((g) => {
+                {yearly.map((raw) => {
+                  // Run and walk goals are kept in miles: show them in the chosen distance unit
+                  const g = isMilesUnit(raw.unit) ? toDistance(raw) : raw
                   // Year: the year target. Quarter: that quarter's share of it. Month: no target, just the amount.
-                  const target = targetFor(g, mode, getQuarter(ref))
+                  const rawTarget = targetFor(g, mode, getQuarter(ref))
+                  const target = rawTarget === null ? null : Math.round(rawTarget * 10) / 10
                   if (target === null) {
                     return (
                       <div key={g.goal_key} style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -328,8 +339,9 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
             <Card>
               <PanelHeader title="Weight" />
               <LineChartPanel
-                points={data.weight_points.map((p) => ({ ...p, date: fmtDate(p.date) }))}
-                unit="kg"
+                points={data.weight_points.map((p) => ({ ...p, date: fmtDate(p.date), value: weightScale(units.weight).toValue(p.value) }))}
+                unit=""
+                format={weightScale(units.weight).format}
                 color="var(--color-accent)"
                 emptyMsg="No weight entries in this period."
               />
@@ -368,15 +380,16 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
                   </select>
                   <div style={{ marginTop: 10 }}>
                     <LineChartPanel
-                      points={liftPoints}
-                      unit="kg"
+                      points={liftPoints.map((p) => ({ ...p, value: liftScale(units.weight).toValue(p.value) }))}
+                      unit=""
+                      format={liftScale(units.weight).format}
                       color="var(--color-accent)"
                       emptyMsg="No sets logged for this exercise in this period."
                     />
                   </div>
                   {bestLift && (
                     <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', marginTop: 6 }}>
-                      Heaviest: {bestLift.value} kg × {bestLift.reps} on {format(new Date(bestLift.date + 'T12:00'), 'd MMM yyyy')}
+                      Heaviest: {formatLift(bestLift.value, units.weight)} × {bestLift.reps} on {format(new Date(bestLift.date + 'T12:00'), 'd MMM yyyy')}
                     </p>
                   )}
                 </>
@@ -402,9 +415,9 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
           {/* ── Distance ── */}
           {show('distance') && (
             <Card>
-              <PanelHeader title="Distance walked or run (miles)" />
+              <PanelHeader title={`Distance walked or run (${distanceWord(units.distance)})`} />
               <BarChartPanel
-                buckets={bucketPoints(data.distance_daily.map((p) => ({ ...p, value: p.value / KM_PER_MILE })))}
+                buckets={bucketPoints(data.distance_daily.map((p) => ({ ...p, value: fromKm(p.value, units.distance) })))}
                 color="var(--color-accent)"
                 emptyMsg="No activities logged in this period."
               />
@@ -466,12 +479,15 @@ function SkeletonCards() {
 interface LineChartPanelProps {
   points: Array<{ date: string; value: number }>
   unit: string
+  /** Writes a value with its unit, e.g. "12 st 9 lb". Without it, the value and unit are shown to 1 decimal place. */
+  format?: (value: number) => string
   color: string
   emptyMsg: string
 }
 
-function LineChartPanel({ points, unit, color, emptyMsg }: LineChartPanelProps) {
+function LineChartPanel({ points, unit, format: fmt, color, emptyMsg }: LineChartPanelProps) {
   if (points.length === 0) return <EmptyMsg msg={emptyMsg} />
+  const show = fmt ?? ((v: number) => `${trim(Math.abs(v))} ${unit}`)
 
   const first = points[0]
   const last = points[points.length - 1]
@@ -486,7 +502,7 @@ function LineChartPanel({ points, unit, color, emptyMsg }: LineChartPanelProps) 
           <YAxis tick={{ fontSize: 10, fill: 'var(--color-text-muted)' }} domain={['auto', 'auto']} />
           <Tooltip
             contentStyle={{ backgroundColor: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 10, fontSize: 13 }}
-            formatter={(v) => [`${v} ${unit}`]}
+            formatter={(v) => [show(Number(v))]}
           />
           <Line type="monotone" dataKey="value" stroke={color} strokeWidth={2.5}
             dot={points.length <= 45 ? { r: 3, fill: color, strokeWidth: 0 } : false}
@@ -494,12 +510,12 @@ function LineChartPanel({ points, unit, color, emptyMsg }: LineChartPanelProps) 
         </LineChart>
       </ResponsiveContainer>
       <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--color-text-muted)', fontSize: 'var(--text-xs)', marginTop: 4 }}>
-        <span>{first.date}: {first.value.toFixed(1)} {unit}</span>
-        <span>{last.date}: {last.value.toFixed(1)} {unit}</span>
+        <span>{first.date}: {show(first.value)}</span>
+        <span>{last.date}: {show(last.value)}</span>
       </div>
       {points.length > 1 && (
         <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-xs)', marginTop: 4 }}>
-          {change > 0 ? '+' : ''}{change.toFixed(1)} {unit} over the period
+          {change > 0 ? '+' : change < 0 ? '−' : ''}{show(change)} over the period
         </p>
       )}
     </>
@@ -682,6 +698,7 @@ function ParkrunCard({ title, runs }: { title: string; runs: ParkrunEntry[] }) {
 }
 
 function WorkoutDayRow({ day }: { day: WorkoutDay }) {
+  const { weight } = useUnits()
   const byExercise = new Map<string, WorkoutSet[]>()
   day.sets.forEach((s) => {
     byExercise.set(s.exercise, [...(byExercise.get(s.exercise) ?? []), s])
@@ -699,10 +716,10 @@ function WorkoutDayRow({ day }: { day: WorkoutDay }) {
           <div key={name} style={{ color: 'var(--color-text-muted)', marginBottom: 2 }}>
             <span style={{ color: 'var(--color-text-primary)' }}>{name}</span>
             {': '}
-            {list.map((s) => `${s.kg != null ? s.kg + ' kg' : 'BW'} × ${s.reps}${s.single_leg ? ' (single leg)' : ''}`).join(', ')}
+            {list.map((s) => `${s.kg != null ? formatLift(s.kg, weight) : 'BW'} × ${s.reps}${s.single_leg ? ' (single leg)' : ''}`).join(', ')}
             {Array.from(partners.entries()).map(([partner, ps]) => (
               <div key={partner} style={{ paddingLeft: 12 }}>
-                superset {partner}: {ps.map((s) => `${s.superset_kg != null ? s.superset_kg + ' kg' : 'BW'} × ${s.superset_reps ?? s.reps}`).join(', ')}
+                superset {partner}: {ps.map((s) => `${s.superset_kg != null ? formatLift(s.superset_kg, weight) : 'BW'} × ${s.superset_reps ?? s.reps}`).join(', ')}
               </div>
             ))}
           </div>

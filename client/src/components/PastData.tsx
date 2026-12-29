@@ -1,4 +1,8 @@
 import React, { useEffect, useState, useRef } from 'react'
+import { useUnits } from './UnitsContext'
+import type { Units } from './UnitsContext'
+import { useWeightEntry } from './WeightInput'
+import { toKm, fromKm, distanceWord, formatWeight, liftUnit, liftToKg, formatLift, fromStoneLb, toKg, trim } from '../utils/units'
 import { Card } from './Card'
 import { logMetric } from '../api/metrics'
 import { addDrink } from '../api/drinks'
@@ -33,15 +37,18 @@ interface ParsedEntry {
 
 const today = () => new Date().toISOString().slice(0, 10)
 
-// Distances are entered in miles and stored in km
-const KM_PER_MILE = 1.609344
+// Distances and weights are typed in the chosen units and stored in km and kg
 
 /** First number in some text ("67.9kg" -> 67.9, "19.5%" -> 19.5). */
 function firstNumber(text: string): number | null {
   const m = text.match(/-?\d+(?:\.\d+)?/)
   return m ? parseFloat(m[0]) : null
 }
-function parseLine(line: string): ParsedEntry {
+/**
+ * One line of pasted notes. A number with a unit is read in that unit ("62.1kg", "137lb", "9st 11lb", "5km", "3.1mi");
+ * a bare number is read in the chosen units (stone counts as pounds for a bare body weight; lifts use kg or lb).
+ */
+function parseLine(line: string, units: Units): ParsedEntry {
   const trimmed = line.trim()
   if (!trimmed) return { raw: line, valid: false, description: '(empty line)' }
 
@@ -59,20 +66,26 @@ function parseLine(line: string): ParsedEntry {
     parts.splice(2, 1)
     typeRaw = 'bodyfat'
   } else if (/^\d/.test(typeRaw)) {
-    if (/kg|lb/i.test(parts[1])) { parts.splice(1, 0, 'weight'); typeRaw = 'weight' }
+    if (/kg|lb|st/i.test(parts[1])) { parts.splice(1, 0, 'weight'); typeRaw = 'weight' }
     else if (/%/.test(parts[1])) { parts.splice(1, 0, 'bf'); typeRaw = 'bf' }
   }
   const valueText = parts.slice(2).join(' ')
   // weight / wt
   if (typeRaw === 'weight' || typeRaw === 'wt' || typeRaw === 'bodyweight') {
-    let kg = firstNumber(valueText)
-    if (kg === null) return { raw: line, valid: false, description: 'Missing weight value' }
-    if (/lb/i.test(valueText)) kg = Math.round(kg * 0.45359237 * 10) / 10
-    if (kg < 20 || kg > 400) return { raw: line, valid: false, description: `Weight ${kg} kg does not look right` }
+    const stone = valueText.match(/(\d+(?:\.\d+)?)\s*st(?:one)?s?\b\s*(?:(\d+(?:\.\d+)?)\s*(?:lbs?|pounds?)?)?/i)
+    const n = firstNumber(valueText)
+    if (n === null) return { raw: line, valid: false, description: 'Missing weight value' }
+    let kg: number
+    if (stone) kg = fromStoneLb(parseFloat(stone[1]), stone[2] ? parseFloat(stone[2]) : 0)
+    else if (/lb|pound/i.test(valueText)) kg = toKg(n, 'lb')
+    else if (/kg/i.test(valueText)) kg = n
+    else kg = toKg(n, units.weight === 'kg' ? 'kg' : 'lb')
+    kg = Math.round(kg * 1000) / 1000
+    if (kg < 20 || kg > 400) return { raw: line, valid: false, description: `Weight ${formatWeight(kg, units.weight)} does not look right` }
     return {
       raw: line,
       valid: true,
-      description: `Weight ${kg} kg on ${date}`,
+      description: `Weight ${formatWeight(kg, units.weight)} on ${date}`,
       save: () => logMetric({ date, weight_kg: kg }),
     }
   }
@@ -116,36 +129,39 @@ function parseLine(line: string): ParsedEntry {
     let km = 0
     let minutes = 0
     for (let i = 2; i < parts.length; i++) {
-      // Distance is miles by default ("5.2", "5.2mi"); "5.2km" is also accepted. Stored in km.
+      // "5.2km" and "5.2mi" are read as given; a bare "5.2" is in the chosen distance unit. Stored in km.
       const kmMatch = parts[i].match(/^([\d.]+)km$/i)
-      const miMatch = parts[i].match(/^([\d.]+)(mi|miles?)?$/i)
+      const miMatch = parts[i].match(/^([\d.]+)(mi|miles?)$/i)
+      const bare = parts[i].match(/^([\d.]+)$/)
       const minMatch = parts[i].match(/^([\d.]+)min$/i)
       if (kmMatch) km = parseFloat(kmMatch[1])
       else if (minMatch) minutes = parseFloat(minMatch[1])
-      else if (miMatch) km = parseFloat(miMatch[1]) * KM_PER_MILE
+      else if (miMatch) km = toKm(parseFloat(miMatch[1]), 'mi')
+      else if (bare) km = toKm(parseFloat(bare[1]), units.distance)
     }
     km = Math.round(km * 1000) / 1000
     const kind = typeRaw === 'run' ? 'Run' : 'Walk'
     return {
       raw: line,
       valid: true,
-      description: `${kind} ${(km / KM_PER_MILE).toFixed(2)} miles ${minutes}min on ${date}`,
+      description: `${kind} ${trim(fromKm(km, units.distance), 2)} ${distanceWord(units.distance)} ${minutes}min on ${date}`,
       save: () => addActivity({ date, type: kind, km, minutes }),
     }
   }
 
-  // lift: {date} {exercise} {kg}kg x {reps}  OR  {date} {exercise} {kg} x {reps}
-  // We look for the pattern "NUMkg x NUM" or "NUM x NUM" somewhere after the date
+  // lift: {date} {exercise} {weight}kg x {reps}, {weight}lb x {reps}, or {weight} x {reps} (in the chosen lift unit)
   const rest = parts.slice(1).join(' ')
-  const liftMatch = rest.match(/^(.+?)\s+([\d.]+)kg?\s+x\s+(\d+)$/i)
+  const liftMatch = rest.match(/^(.+?)\s+([\d.]+)\s*(kg|lbs?)?\s+x\s+(\d+)$/i)
   if (liftMatch) {
     const exercise = liftMatch[1].trim()
-    const kg = parseFloat(liftMatch[2])
-    const reps = parseInt(liftMatch[3], 10)
+    const given = liftMatch[3]?.toLowerCase()
+    const amount = parseFloat(liftMatch[2])
+    const kg = given ? toKg(amount, given === 'kg' ? 'kg' : 'lb') : liftToKg(amount, units.weight)
+    const reps = parseInt(liftMatch[4], 10)
     return {
       raw: line,
       valid: true,
-      description: `Lift: ${exercise} ${kg}kg × ${reps} on ${date}`,
+      description: `Lift: ${exercise} ${formatLift(kg, units.weight)} × ${reps} on ${date}`,
       save: () => addWorkoutSet({ date, exercise, kg, reps }),
     }
   }
@@ -293,11 +309,10 @@ function Chip({
 // ---------------------------------------------------------------------------
 
 function OneAtATime() {
+  const units = useUnits()
+  const weightEntry = useWeightEntry()
   const [date, setDate] = useState(today())
   const [type, setType] = useState<EntryType>('weight')
-
-  // Weight
-  const [weightVal, setWeightVal] = useState('')
 
   // Body fat
   const [bfVal, setBfVal] = useState('')
@@ -347,7 +362,9 @@ function OneAtATime() {
     setSaving(true)
     try {
       if (type === 'weight') {
-        await logMetric({ date, weight_kg: parseFloat(weightVal) })
+        if (weightEntry.kg === null) throw new Error('no weight')
+        await logMetric({ date, weight_kg: weightEntry.kg })
+        weightEntry.clear()
       } else if (type === 'bodyfat') {
         await logMetric({ date, body_fat_pct: parseFloat(bfVal) })
       } else if (type === 'alcohol') {
@@ -364,7 +381,7 @@ function OneAtATime() {
         await addActivity({
           date,
           type: actKind,
-          km: actKind === 'Weights' ? 0 : Math.round((parseFloat(actKm) || 0) * KM_PER_MILE * 1000) / 1000,
+          km: actKind === 'Weights' ? 0 : toKm(parseFloat(actKm) || 0, units.distance),
           minutes: parseFloat(actMin) || 0,
         })
       } else if (type === 'goal') {
@@ -377,7 +394,7 @@ function OneAtATime() {
           await addWorkoutSet({
             date,
             exercise: liftExercise.trim(),
-            kg: liftKg ? parseFloat(liftKg) : undefined,
+            kg: liftKg ? liftToKg(parseFloat(liftKg), units.weight) : undefined,
             reps: parseInt(liftReps, 10) || 0,
           })
         }
@@ -430,14 +447,8 @@ function OneAtATime() {
       {/* Fields */}
       {type === 'weight' && (
         <>
-          <label style={labelStyle}>Weight (kg)</label>
-          <TextInput
-            type="number"
-            step="0.1"
-            value={weightVal}
-            onChange={e => setWeightVal(e.target.value)}
-            required
-          />
+          <label style={labelStyle}>Weight ({units.weight === 'st' ? 'st, lb' : units.weight})</label>
+          {weightEntry.fields({ style: inputBase })}
         </>
       )}
 
@@ -513,7 +524,7 @@ function OneAtATime() {
           ) : (
             <div style={twoColGrid}>
               <div>
-                <label style={labelStyle}>Distance (miles)</label>
+                <label style={labelStyle}>Distance ({distanceWord(units.distance)})</label>
                 <TextInput
                   type="number"
                   step="0.01"
@@ -566,7 +577,7 @@ function OneAtATime() {
           />
           <div style={twoColGrid}>
             <div>
-              <label style={labelStyle}>Weight (kg)</label>
+              <label style={labelStyle}>Weight ({liftUnit(units.weight)})</label>
               <TextInput
                 type="number"
                 step="0.1"
@@ -619,6 +630,7 @@ function OneAtATime() {
 // ---------------------------------------------------------------------------
 
 function PasteFromNotes() {
+  const units = useUnits()
   const [text, setText] = useState('')
   const [parsed, setParsed] = useState<ParsedEntry[] | null>(null)
   const [saving, setSaving] = useState(false)
@@ -626,7 +638,7 @@ function PasteFromNotes() {
 
   function handleParse() {
     const lines = text.split('\n').filter(l => l.trim() !== '')
-    setParsed(lines.map(parseLine))
+    setParsed(lines.map((l) => parseLine(l, units)))
     setSaveResult(null)
   }
 

@@ -73,6 +73,9 @@ function seedBlankUser(db: Database.Database): void {
   seed.run('theme', 'light')
   // Food, water and workouts are optional: they stay off until the user turns them on in Settings
   for (const key of ['track_food', 'track_water', 'track_workouts']) seed.run(key, '0')
+  // New accounts show km and kg until changed in Settings (the original account keeps miles)
+  seed.run('distance_unit', 'km')
+  seed.run('weight_unit', 'kg')
   db.prepare("INSERT OR IGNORE INTO ui_layout (key, value) VALUES ('hidden', ?)")
     .run(JSON.stringify(BLANK_USER_HIDDEN_CARDS))
 }

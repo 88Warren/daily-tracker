@@ -6,6 +6,7 @@ import { Dashboard } from './pages/Dashboard'
 import { AuthProvider, useAuth } from './components/AuthContext'
 import { SignIn } from './pages/SignIn'
 import { TrackersProvider } from './components/TrackersContext'
+import { UnitsProvider } from './components/UnitsContext'
 const WeekView = lazy(() => import('./pages/WeekView').then((m) => ({ default: m.WeekView })))
 const MonthView = lazy(() => import('./pages/MonthView').then((m) => ({ default: m.MonthView })))
 const YearView = lazy(() => import('./pages/YearView').then((m) => ({ default: m.YearView })))
@@ -56,6 +57,7 @@ function Tracker() {
   return (
     <>
       <TrackersProvider>
+      <UnitsProvider>
       <LayoutProvider>
       <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', paddingBottom: 'calc(56px + env(safe-area-inset-bottom, 0px))' }}>
         <Header />
@@ -77,6 +79,7 @@ function Tracker() {
         </Suspense>
       </div>
       </LayoutProvider>
+      </UnitsProvider>
       </TrackersProvider>
     </>
   )

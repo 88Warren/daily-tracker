@@ -14,7 +14,16 @@ const ALLOWED_KEYS = new Set([
   'track_food',
   'track_water',
   'track_workouts',
+  // How distances and weights are shown and typed in. Data is stored in km and kg either way.
+  'distance_unit',
+  'weight_unit',
 ])
+// Settings that only take one of a few words
+const CHOICES: Record<string, string[]> = {
+  distance_unit: ['mi', 'km'],
+  weight_unit: ['kg', 'lb', 'st'],
+  theme: ['light', 'dark'],
+}
 // Targets that can be removed again (null), because a goal is optional
 const CLEARABLE = new Set(['water_target', 'kcal_target', 'protein_target'])
 
@@ -26,7 +35,7 @@ router.get('/', (_req: Request, res: Response) => {
   for (const row of rows) {
     // Coerce numeric values
     const num = Number(row.value)
-    settings[row.key] = isNaN(num) || row.key === 'theme' ? row.value : num
+    settings[row.key] = isNaN(num) || row.key in CHOICES ? row.value : num
   }
   res.json({ settings })
 })
@@ -35,7 +44,13 @@ router.get('/', (_req: Request, res: Response) => {
 // Body: { kcal_target?: number, protein_target?: number, ... }
 router.put('/', (req: Request, res: Response) => {
   const db = getDb()
-  const body = req.body as Record<string, unknown>
+  const body = (req.body ?? {}) as Record<string, unknown>
+  for (const [key, allowed] of Object.entries(CHOICES)) {
+    if (key in body && body[key] !== null && body[key] !== undefined && !allowed.includes(String(body[key]))) {
+      res.status(400).json({ error: `${key} must be one of ${allowed.join(', ')}` })
+      return
+    }
+  }
   const upsert = db.prepare(`
     INSERT INTO app_settings (key, value, updated_at)
     VALUES (?, ?, datetime('now'))
@@ -55,7 +70,7 @@ router.put('/', (req: Request, res: Response) => {
   const settings: Record<string, string | number> = {}
   for (const row of rows) {
     const num = Number(row.value)
-    settings[row.key] = isNaN(num) || row.key === 'theme' ? row.value : num
+    settings[row.key] = isNaN(num) || row.key in CHOICES ? row.value : num
   }
   res.json({ settings })
 })

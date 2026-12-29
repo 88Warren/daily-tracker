@@ -7,6 +7,11 @@ import { getSettings, updateSettings } from '../api/settings'
 import { NotificationSettings } from '../components/NotificationSettings'
 import { GarminSettings } from '../components/GarminSettings'
 import { AppleHealthSettings } from '../components/AppleHealthSettings'
+import { UnitsSettings } from '../components/UnitsSettings'
+import { useUnits } from '../components/UnitsContext'
+import { fromMiles, toMiles, isMilesUnit, distanceLabel, formatWeight } from '../utils/units'
+import type { WeightUnit } from '../utils/units'
+import { useWeightEntry } from '../components/WeightInput'
 import { Link } from 'react-router-dom'
 import { ChevronRight } from 'lucide-react'
 import { useAuth } from '../components/AuthContext'
@@ -41,6 +46,11 @@ export function Settings() {
   const { user } = useAuth()
   // Push reminders and Garmin belong to the owner's account only
   const notOwner = !!user && !user.isOwner
+  // Run and walk targets are kept in miles; they are shown and typed in the chosen distance unit
+  const units = useUnits()
+  const shownTarget = (unit: string, n: number) => (isMilesUnit(unit) ? Math.round(fromMiles(n, units.distance) * 100) / 100 : n)
+  const savedTarget = (unit: string, n: number) => (isMilesUnit(unit) ? toMiles(n, units.distance) : n)
+  const shownUnit = (unit: string) => (isMilesUnit(unit) && units.distance === 'km' ? 'km' : unit)
   const [backup, setBackup] = useState<BackupInfo | null>(null)
   const [backupBusy, setBackupBusy] = useState(false)
   const [backupError, setBackupError] = useState(false)
@@ -118,12 +128,13 @@ export function Settings() {
   function editsFor(goals: YearlyGoal[]): Record<string, YearlyEdit> {
     const ye: Record<string, YearlyEdit> = {}
     for (const g of goals) {
+      const v = (n: number | null) => (n === null ? '' : String(shownTarget(g.unit, n)))
       ye[g.goal_key] = {
-        target: String(g.target),
-        q1: String(g.q1 ?? ''),
-        q2: String(g.q2 ?? ''),
-        q3: String(g.q3 ?? ''),
-        q4: String(g.q4 ?? ''),
+        target: v(g.target),
+        q1: v(g.q1 ?? null),
+        q2: v(g.q2 ?? null),
+        q3: v(g.q3 ?? null),
+        q4: v(g.q4 ?? null),
       }
     }
     return ye
@@ -188,15 +199,25 @@ export function Settings() {
         setYearlyEdits(editsFor(yearly.goals))
         getUntrackedGoals(year).then(setUntracked).catch(() => { /* optional */ })
 
-        const we: Record<string, string> = {}
-        for (const g of weekly.goals) we[g.goal_key] = String(g.target)
-        setWeeklyEdits(we)
+        setWeeklyEdits(weeklyEditsFor(weekly.goals))
 
         document.documentElement.dataset.theme = appData.settings.theme
       })
       .catch(() => setError(true))
       .finally(() => setLoading(false))
   }, [])
+
+  function weeklyEditsFor(goals: WeeklyGoal[]): Record<string, string> {
+    const we: Record<string, string> = {}
+    for (const g of goals) we[g.goal_key] = String(shownTarget(g.unit, g.target))
+    return we
+  }
+  // The distance unit can arrive after the goals, or be changed on this page: show the targets in it
+  useEffect(() => {
+    setWeeklyEdits(weeklyEditsFor(weeklyGoals))
+    setYearlyEdits(editsFor(yearlyGoals))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [units.distance])
 
   // ── Custom goal helpers ─────────────────────────────────────────────────────
   const merged = (g: CustomGoal): CustomGoal => ({ ...g, ...customEdits[g.id] })
@@ -206,7 +227,7 @@ export function Settings() {
   // Steps and sleep come from Garmin, which is for the owner's account only
   const rowsFor = (group: 'day' | 'week' | 'month') => cardsFor(group)
     .filter((c) => !notOwner || (c.id !== 'day:steps' && c.id !== 'day:sleep'))
-    .map((c) => ({ id: c.id, label: c.label }))
+    .map((c) => ({ id: c.id, label: distanceLabel(c.label, units.distance) }))
 
   function editGoal(id: number, patch: CustomGoalInput) {
     setCustomEdits((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }))
@@ -252,12 +273,18 @@ export function Settings() {
   async function saveBuiltIn() {
     setCardStatus('builtin', 'saving')
     try {
-      const result = await updateSettings({ ...appSettings, ...appEdits })
+      // Units are saved by their own control, so an older copy here must not overwrite them
+      const { distance_unit: _d, weight_unit: _w, ...rest } = { ...appSettings, ...appEdits }
+      void _d; void _w
+      const result = await updateSettings(rest)
       setAppSettings(result.settings)
       setAppEdits({})
       document.documentElement.dataset.theme = result.settings.theme
       await Promise.all(
-        weeklyGoals.map((g) => updateWeeklyTarget(g.goal_key, parseFloat(weeklyEdits[g.goal_key]) || g.target, year)),
+        weeklyGoals.map((g) => {
+          const typed = parseFloat(weeklyEdits[g.goal_key])
+          return updateWeeklyTarget(g.goal_key, typed > 0 ? savedTarget(g.unit, typed) : g.target, year)
+        }),
       )
       await layout.setHidden([...hiddenIds])
       setCardStatus('builtin', 'saved')
@@ -272,12 +299,13 @@ export function Settings() {
         yearlyGoals.map((g) => {
           const e = yearlyEdits[g.goal_key]
           if (!e) return Promise.resolve()
+          const num = (s: string) => { const n = parseFloat(s); return n ? savedTarget(g.unit, n) : undefined }
           return updateYearlyTarget(g.goal_key, {
-            target: parseFloat(e.target) || g.target,
-            q1: parseFloat(e.q1) || undefined,
-            q2: parseFloat(e.q2) || undefined,
-            q3: parseFloat(e.q3) || undefined,
-            q4: parseFloat(e.q4) || undefined,
+            target: num(e.target) ?? g.target,
+            q1: num(e.q1),
+            q2: num(e.q2),
+            q3: num(e.q3),
+            q4: num(e.q4),
             label: g.label,
             unit: g.unit,
           }, goalYear)
@@ -381,7 +409,7 @@ export function Settings() {
                 <div style={fieldGrid}>
                   {weeklyGoals.map((goal) => (
                     <label key={goal.goal_key} style={fieldStyle}>
-                      <span style={labelStyle}>{goal.label} <span style={mutedXs}>({goal.unit})</span></span>
+                      <span style={labelStyle}>{distanceLabel(goal.label, isMilesUnit(goal.unit) ? units.distance : 'mi')} <span style={mutedXs}>({shownUnit(goal.unit)})</span></span>
                       <input
                         type="number"
                         value={weeklyEdits[goal.goal_key] ?? ''}
@@ -436,9 +464,9 @@ export function Settings() {
                   <div key={goal.goal_key}>
                     <div style={{ ...labelStyle, fontWeight: 600, marginBottom: 'var(--space-2)', display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
                       <span>
-                        {goal.label}
+                        {isMilesUnit(goal.unit) ? distanceLabel(goal.label, units.distance) : goal.label}
                         <span style={{ ...mutedXs, marginLeft: 'var(--space-2)' }}>
-                          ({goal.direction === 'below' ? 'stay under' : 'reach'} {goal.unit})
+                          ({goal.direction === 'below' ? 'stay under' : 'reach'} {shownUnit(goal.unit)})
                         </span>
                       </span>
                       <button
@@ -552,6 +580,7 @@ export function Settings() {
           </button>
         </div>
 
+        <UnitsSettings />
       </Card>
 
       {/* ── Notifications ── */}
@@ -693,13 +722,13 @@ function CustomGoalList({ title, goals, feeders, onChange, hidden, onToggleHidde
 }
 const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 /** One line about a goal: how often, what it asks for, and whether it has a reminder. */
-function goalSummary(g: CustomGoal, shown: boolean): string {
+function goalSummary(g: CustomGoal, shown: boolean, weightUnit: WeightUnit): string {
   const n = (v: number) => String(Math.round(v * 10) / 10)
   const unit = g.unit ? ` ${g.unit}` : ''
   const what =
     g.input_type === 'quit' ? `${n(g.target)} day goal`
     : g.input_type === 'mood' ? 'Mood'
-    : g.input_type === 'weight' ? `${g.direction === 'below' ? 'Lose to' : 'Gain to'} ${n(g.target)} kg`
+    : g.input_type === 'weight' ? `${g.direction === 'below' ? 'Lose to' : 'Gain to'} ${formatWeight(g.target, weightUnit)}`
     : g.input_type === 'toggle' ? `${n(g.target)} ${g.period === 'day' ? 'done' : 'days done'}`
     : `${g.direction === 'below' ? 'Under ' : ''}${n(g.target)}${unit}`
   const when = g.input_type === 'quit' || g.input_type === 'mood' || g.input_type === 'weight' ? '' : `${PERIOD_NOUN[g.period][0].toUpperCase()}${PERIOD_NOUN[g.period].slice(1)} · `
@@ -709,6 +738,17 @@ function goalSummary(g: CustomGoal, shown: boolean): string {
   if (!shown) parts.push('hidden')
   return parts.join(' · ')
 }
+/** A body weight goal's target, typed in the chosen unit and saved in kg. */
+function WeightTargetField({ kg, onChange }: { kg: number; onChange: (kg: number) => void }) {
+  const entry = useWeightEntry(kg)
+  const label = entry.unit === 'st' ? 'Target weight (st, lb)' : `Target weight (${entry.unit})`
+  useEffect(() => {
+    if (entry.kg !== null && entry.kg >= 20 && entry.kg <= 400 && Math.abs(entry.kg - kg) > 0.001) onChange(entry.kg)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entry.kg])
+  return <Field label={label}>{entry.fields({ style: inputStyle, label: 'Target weight' })}</Field>
+}
+
 /** A goal as one line. Tap it to open it for editing. */
 function GoalRow({ goal, feeders, onChange, shown, onToggleShown }: {
   goal: CustomGoal
@@ -718,6 +758,7 @@ function GoalRow({ goal, feeders, onChange, shown, onToggleShown }: {
   onToggleShown: () => void
 }) {
   const [open, setOpen] = useState(false)
+  const { weight } = useUnits()
   return (
     <div style={{ border: '1px solid var(--color-border)', borderRadius: 'var(--radius-lg)', overflow: 'hidden' }}>
       <button
@@ -726,7 +767,7 @@ function GoalRow({ goal, feeders, onChange, shown, onToggleShown }: {
       >
         <span style={{ minWidth: 0 }}>
           <span style={{ display: 'block', fontSize: 'var(--text-base)', fontWeight: 600, overflowWrap: 'anywhere' }}>{goal.label || 'Untitled goal'}</span>
-          <span style={{ display: 'block', ...mutedXs, marginTop: 2 }}>{goalSummary(goal, shown)}</span>
+          <span style={{ display: 'block', ...mutedXs, marginTop: 2 }}>{goalSummary(goal, shown, weight)}</span>
         </span>
         <span aria-hidden style={{ color: 'var(--color-text-muted)', flexShrink: 0, transform: open ? 'rotate(180deg)' : 'none', transition: 'transform var(--transition-fast)' }}>▾</span>
       </button>
@@ -769,9 +810,13 @@ function GoalEditor({ goal, feeders, onChange, shown, onToggleShown }: {
       </div>
       {goal.input_type !== 'mood' && (
         <div style={fieldGrid}>
-          <Field label={goal.input_type === 'quit' ? 'Goal (days)' : goal.input_type === 'weight' ? 'Target weight (kg)' : 'Target'}>
-            <NumInput value={goal.target} onChange={(n) => n !== null && n > 0 && onChange({ target: n })} />
-          </Field>
+          {goal.input_type === 'weight' ? (
+            <WeightTargetField kg={goal.target} onChange={(kg) => onChange({ target: kg })} />
+          ) : (
+            <Field label={goal.input_type === 'quit' ? 'Goal (days)' : 'Target'}>
+              <NumInput value={goal.target} onChange={(n) => n !== null && n > 0 && onChange({ target: n })} />
+            </Field>
+          )}
           {!special && (
             <Field label="Unit">
               <input type="text" value={goal.unit} maxLength={20} onChange={(e) => onChange({ unit: e.target.value })} style={inputStyle} onFocus={focusIn} onBlur={focusOut} />

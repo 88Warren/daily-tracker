@@ -7,6 +7,8 @@ import { getCustomGoals, logCustomGoal, resetQuitGoal } from '../api/customGoals
 import { logMetric } from '../api/metrics'
 import { btnGold, btnGoldOutline, cardTitle } from '../styles/buttons'
 import type { CustomGoal, GoalDirection, GoalDisplay } from '../types'
+import { useWeightEntry } from './WeightInput'
+import { formatWeight, formatWeightDiff } from '../utils/units'
 
 const round1 = (n: number) => Math.round(n * 10) / 10
 
@@ -292,22 +294,24 @@ function QuitCard({ goal, onReset }: { goal: CustomGoal; onReset: () => Promise<
 }
 
 function WeightCard({ goal, onLog }: { goal: CustomGoal; onLog: (kg: number) => Promise<void> }) {
-  const [input, setInput] = useState('')
+  // Weights are kept in kg and shown in the chosen unit
+  const entry = useWeightEntry()
+  const unit = entry.unit
   const [busy, setBusy] = useState(false)
   const latest = goal.latest_weight ?? null
   const start = goal.start_value ?? latest
-  const kg = parseFloat(input)
+  const kg = entry.kg ?? NaN
   const valid = !isNaN(kg) && kg >= 20 && kg <= 400
   // 0 at the starting weight, 1 at the target, whichever way the weight needs to move
   const progress = latest !== null && start !== null && start !== goal.target
     ? Math.max(0, Math.min(1, (start - latest) / (start - goal.target)))
     : 0
   const reached = latest !== null && (goal.direction === 'below' ? latest <= goal.target : latest >= goal.target)
-  const away = latest === null ? null : round1(Math.abs(latest - goal.target))
+  const away = latest === null ? null : formatWeightDiff(latest - goal.target, unit)
   async function save() {
     if (!valid || busy) return
     setBusy(true)
-    try { await onLog(kg); setInput('') } finally { setBusy(false) }
+    try { await onLog(kg); entry.clear() } finally { setBusy(false) }
   }
   return (
     <Card style={{ opacity: busy ? 0.65 : 1 }}>
@@ -315,21 +319,19 @@ function WeightCard({ goal, onLog }: { goal: CustomGoal; onLog: (kg: number) => 
         <div style={cardTitle}>{goal.label}</div>
       </div>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 4, fontVariantNumeric: 'tabular-nums' }}>
-        <span style={{ fontSize: 'var(--text-2xl)', fontWeight: 700, lineHeight: 1 }}>{latest ?? '–'}</span>
-        <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>kg now · goal {goal.target} kg</span>
+        <span style={{ fontSize: unit === 'st' ? 'var(--text-xl)' : 'var(--text-2xl)', fontWeight: 700, lineHeight: 1 }}>{latest !== null ? formatWeight(latest, unit) : '–'}</span>
+        <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>now · goal {formatWeight(goal.target, unit)}</span>
       </div>
       <div style={{ height: 6, borderRadius: 3, backgroundColor: 'var(--color-border)', overflow: 'hidden', margin: '10px 0 6px' }}>
         <div style={{ height: '100%', width: `${progress * 100}%`, backgroundColor: 'var(--color-accent)', borderRadius: 3, transition: 'width var(--transition-fast)' }} />
       </div>
       <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginBottom: 12 }}>
-        {latest === null ? 'Log your weight to start' : reached ? 'Goal reached' : `${away} kg to go`}
+        {latest === null ? 'Log your weight to start' : reached ? 'Goal reached' : `${away} to go`}
       </div>
       <div style={{ display: 'flex', gap: 8 }}>
-        <input
-          type="number" inputMode="decimal" step="0.1" value={input} placeholder="Today, kg" aria-label="Weight in kg"
-          onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()}
-          style={{ ...inputStyle, minWidth: 0 }}
-        />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          {entry.fields({ style: { ...inputStyle, minWidth: 0 }, onEnter: save, label: "Today's weight", placeholder: `Today, ${unit}` })}
+        </div>
         <button onClick={save} disabled={!valid || busy} style={{ ...btnGold, width: 'auto', padding: '10px 14px', opacity: valid && !busy ? 1 : 0.5 }}>Save</button>
       </div>
     </Card>

@@ -24,6 +24,8 @@ import { getExerciseLists, getUsedExercises, createCustomExercise, editExercise,
 import { BODY_PARTS, bodyPartsFor } from '../utils/bodyParts'
 import type { BodyPart } from '../utils/bodyParts'
 import type { WorkoutSet, Programme, ProgrammeDay, CustomExercise, ExerciseUnit, UsedExercise } from '../types'
+import { useUnits } from './UnitsContext'
+import { formatLift, liftInput, liftToKg, liftUnit } from '../utils/units'
 
 // ── Programme data ────────────────────────────────────────────────────────────
 
@@ -167,6 +169,12 @@ interface WorkoutBuilderProps {
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export function WorkoutBuilder({ date }: WorkoutBuilderProps) {
+  // Lifts are stored in kg and shown and typed in kg or lb
+  const { weight: weightUnit } = useUnits()
+  const lu = liftUnit(weightUnit)
+  const kgOf = (typed: string) => (typed ? liftToKg(parseFloat(typed), weightUnit) : null)
+  const showKg = (kg: number | null | undefined) => liftInput(kg, weightUnit)
+  const liftText = (kg: number | null | undefined) => (kg != null ? formatLift(kg, weightUnit) : 'BW')
   // The built-in plan and exercise list belong to the original account. A new account starts with neither.
   const { user } = useAuth()
   const builtins = !user || user.isOwner
@@ -498,7 +506,7 @@ const [editBusy, setEditBusy] = useState(false)
         name,
         sets: parseInt(newExSets) || 3,
         reps: parseInt(newExReps) || 10,
-        kg: newExKg ? parseFloat(newExKg) : null,
+        kg: kgOf(newExKg),
         unit: newExUnit,
       })
       setCustomEx((prev) => [...prev, created])
@@ -518,7 +526,7 @@ const [editBusy, setEditBusy] = useState(false)
     setEditName(name)
     setEditSets(String(m.sets))
     setEditReps(String(m.reps))
-    setEditKg(m.kg != null ? String(m.kg) : '')
+    setEditKg(showKg(m.kg))
     setEditUnit(m.unit)
     setEditParts(bodyPartsFor(name, savedParts))
     setEditError('')
@@ -543,7 +551,7 @@ const [editBusy, setEditBusy] = useState(false)
         new_name: name,
         sets: parseInt(editSets) || 3,
         reps: parseInt(editReps) || 10,
-        kg: editKg ? parseFloat(editKg) : null,
+        kg: kgOf(editKg),
         unit: editUnit,
         builtin: editBuiltin,
         body_parts: editParts,
@@ -623,7 +631,7 @@ const [editBusy, setEditBusy] = useState(false)
     setLogTarget(name)
     setLogSets(String(m.sets))
     setLogReps(String(m.reps))
-    setLogKg(m.kg != null ? String(m.kg) : '')
+    setLogKg(showKg(m.kg))
     setLogHint('')
     setLogSingle(false)
     setLogSuperset('')
@@ -640,11 +648,11 @@ const [editBusy, setEditBusy] = useState(false)
         const dateLabel = prev.date === format(new Date(), 'yyyy-MM-dd')
           ? 'Today'
           : `Last time (${format(new Date(prev.date + 'T12:00'), 'd MMM')})`
-        setLogHint(`${dateLabel}: ${prev.kg != null ? prev.kg + ' kg' : 'BW'} × ${countLabel(name, prev.reps)}`)
-        setLogKg(prev.kg != null ? String(prev.kg) : '')
+        setLogHint(`${dateLabel}: ${liftText(prev.kg)} × ${countLabel(name, prev.reps)}`)
+        setLogKg(showKg(prev.kg))
         setLogReps(String(prev.reps))
       } else if (m.kg != null) {
-        setLogHint(`Starting weight: ${m.kg} kg`)
+        setLogHint(`Starting weight: ${liftText(m.kg)}`)
       }
     } catch {
       // hint is optional — ignore errors
@@ -658,7 +666,7 @@ const [editBusy, setEditBusy] = useState(false)
     const reps = parseInt(logReps)
     const n = parseInt(logSets)
     if (!reps || !n) return
-    const kg = logKg ? parseFloat(logKg) : undefined
+    const kg = kgOf(logKg) ?? undefined
     setLoggingPending(true)
     try {
       const saved: WorkoutSet[] = []
@@ -670,7 +678,7 @@ const [editBusy, setEditBusy] = useState(false)
           reps,
           single_leg: logSingle || undefined,
           superset_with: logSuperset || undefined,
-          superset_kg: logSuperset && logSupersetKg ? parseFloat(logSupersetKg) : undefined,
+          superset_kg: logSuperset && logSupersetKg ? liftToKg(parseFloat(logSupersetKg), weightUnit) : undefined,
           superset_reps: logSuperset ? parseInt(logSupersetReps) || reps : undefined,
         })
         saved.push(s)
@@ -725,11 +733,11 @@ const [editBusy, setEditBusy] = useState(false)
   const canSaveDay = sets.length > 0 || note.trim().length > 0
 
   const setsForExercise = (name: string) => sets.filter((s) => s.exercise === name)
-  const formatSet = (s: WorkoutSet) => `${s.kg != null ? s.kg + ' kg' : 'BW'} × ${countLabel(s.exercise, s.reps)}${s.single_leg ? ' single leg' : ''}`
+  const formatSet = (s: WorkoutSet) => `${liftText(s.kg)} × ${countLabel(s.exercise, s.reps)}${s.single_leg ? ' single leg' : ''}`
   const formatSetFull = (s: WorkoutSet) =>
     formatSet(s) +
     (s.superset_with
-      ? ` + ${s.superset_with} ${s.superset_kg != null ? s.superset_kg + ' kg' : 'BW'} × ${countLabel(s.superset_with, s.superset_reps ?? s.reps)}`
+      ? ` + ${s.superset_with} ${liftText(s.superset_kg)} × ${countLabel(s.superset_with, s.superset_reps ?? s.reps)}`
       : '')
 
   // Built-ins (minus renamed ones), your own, and anything ever logged or put in a programme
@@ -943,7 +951,7 @@ const [editBusy, setEditBusy] = useState(false)
                         {m?.note || `${m?.sets} × ${countLabel(name, m?.reps ?? 0)}`}
                         {bestBy[name] && (
                           <span style={{ color: 'var(--color-accent-dark)' }}>
-                            {` · Best: ${bestBy[name].kg != null ? bestBy[name].kg + (bestBy[name].assisted ? ' kg assist' : ' kg') : 'BW'} × ${countLabel(name, bestBy[name].reps)}`}
+                            {` · Best: ${bestBy[name].kg != null ? formatLift(bestBy[name].kg as number, weightUnit) + (bestBy[name].assisted ? ' assist' : '') : 'BW'} × ${countLabel(name, bestBy[name].reps)}`}
                           </span>
                         )}
                         {done.length > 0 && `, done: ${done.map((x) => formatSet(x).replace(' single leg', ' SL') + (x.superset_with ? ' SS' : '')).join(', ')}`}
@@ -1045,7 +1053,7 @@ const [editBusy, setEditBusy] = useState(false)
             <input type="number" inputMode="numeric" value={newExReps} onChange={(e) => setNewExReps(e.target.value)} style={inputStyle} />
           </label>
           <label style={labelStyle}>
-            kg
+            {lu}
             <input type="number" inputMode="decimal" step="0.1" value={newExKg} onChange={(e) => setNewExKg(e.target.value)} style={inputStyle} placeholder="BW" />
           </label>
         </div>
@@ -1135,7 +1143,7 @@ const [editBusy, setEditBusy] = useState(false)
             <input type="number" inputMode="numeric" value={editReps} onChange={(e) => setEditReps(e.target.value)} style={inputStyle} />
           </label>
           <label style={labelStyle}>
-            kg
+            {lu}
             <input type="number" inputMode="decimal" step="0.1" value={editKg} onChange={(e) => setEditKg(e.target.value)} style={inputStyle} placeholder="BW" />
           </label>
         </div>
@@ -1284,7 +1292,7 @@ const [editBusy, setEditBusy] = useState(false)
         {logTarget && (<>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 10 }}>
             <label style={labelStyle}>
-              Weight (kg)
+              Weight ({lu})
               <input
                 ref={kgRef}
                 type="number"
@@ -1344,7 +1352,7 @@ const [editBusy, setEditBusy] = useState(false)
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 6 }}>
                   <label style={labelStyle}>
-                    Weight (kg)
+                    Weight ({lu})
                     <input
                       type="number"
                       inputMode="decimal"
@@ -1386,8 +1394,7 @@ const [editBusy, setEditBusy] = useState(false)
                           key={n}
                           onClick={() => {
                             setLogSuperset(n)
-                            const kg = meta[n]?.kg
-                            setLogSupersetKg(kg != null ? String(kg) : '')
+                            setLogSupersetKg(showKg(meta[n]?.kg))
                             setLogSupersetReps(logReps)
                             setSupersetQuery('')
                           }}

@@ -6,6 +6,9 @@ import { getMetricsHistory, logMetric } from '../api/metrics'
 import { btnGold, cardTitle } from '../styles/buttons'
 import { format, parseISO, startOfMonth, endOfMonth } from 'date-fns'
 import type { BodyMetric } from '../types'
+import { useUnits } from './UnitsContext'
+import { useWeightEntry } from './WeightInput'
+import { formatWeight, weightScale } from '../utils/units'
 import {
   LineChart, Line, XAxis, YAxis, Tooltip,
   ResponsiveContainer, CartesianGrid,
@@ -53,13 +56,10 @@ export function bodyItems(m: BodyMetricsState): CardItem[] {
     {
       id: 'body:weight',
       node: (
-        <MetricCard
-          label="Weight"
-          unit="kg"
-          latestValue={m.latest?.weight_kg ?? null}
+        <WeightMetricCard
+          latestKg={m.latest?.weight_kg ?? null}
           latestDate={m.latest?.date ?? null}
-          placeholder="kg, e.g. 80.5"
-          onSave={(val) => logMetric({ weight_kg: val }).then(m.refresh)}
+          onSave={(kg) => logMetric({ weight_kg: kg }).then(m.refresh)}
         />
       ),
     },
@@ -85,7 +85,7 @@ export function bodyItems(m: BodyMetricsState): CardItem[] {
       node: (
         <Card>
           <div style={{ padding: '10px 0 12px', ...cardTitle }}>Weight history</div>
-          <MetricChart points={weightPoints} unit="kg" color="var(--color-accent)" />
+          <WeightChart points={weightPoints} />
         </Card>
       ),
     })
@@ -103,6 +103,58 @@ export function bodyItems(m: BodyMetricsState): CardItem[] {
     })
   }
   return items
+}
+
+// ── Weight card ───────────────────────────────────────────────────────────────
+
+/** Body weight in the chosen unit (kg, lb, or stone and pounds). Saved in kg. */
+function WeightMetricCard({ latestKg, latestDate, onSave }: {
+  latestKg: number | null
+  latestDate: string | null
+  onSave: (kg: number) => Promise<void>
+}) {
+  const { weight: unit } = useUnits()
+  const entry = useWeightEntry()
+  const [saving, setSaving] = useState(false)
+  const ok = entry.kg !== null && entry.kg >= 20 && entry.kg <= 400
+
+  async function handleSave() {
+    if (!ok || entry.kg === null) return
+    setSaving(true)
+    try { await onSave(entry.kg); entry.clear() } finally { setSaving(false) }
+  }
+
+  return (
+    <Card style={{ display: 'flex', flexDirection: 'column' }}>
+      <div style={{ padding: '10px 0 4px', ...cardTitle }}>Weight</div>
+      <div style={{ flex: 1, padding: '8px 0' }}>
+        <div style={{ fontSize: latestKg != null && unit === 'st' ? 'var(--text-xl)' : 'var(--text-2xl)', fontWeight: 700, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>
+          {latestKg != null ? formatWeight(latestKg, unit) : '—'}
+        </div>
+        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginTop: 4 }}>
+          {latestDate ? format(parseISO(latestDate), 'd MMM yyyy') : 'Not logged this month'}
+        </div>
+      </div>
+      {entry.fields({
+        style: inputStyle,
+        onEnter: handleSave,
+        disabled: saving,
+      })}
+      <button
+        onClick={handleSave}
+        disabled={saving || !ok}
+        style={{ ...btnGold, marginTop: 8, opacity: ok && !saving ? 1 : 0.5, cursor: ok && !saving ? 'pointer' : 'not-allowed' }}
+      >
+        {saving ? 'Saving…' : 'Save'}
+      </button>
+    </Card>
+  )
+}
+
+function WeightChart({ points }: { points: Array<{ date: string; value: number }> }) {
+  const { weight } = useUnits()
+  const scale = weightScale(weight)
+  return <MetricChart points={points.map((p) => ({ ...p, value: scale.toValue(p.value) }))} unit="" format={scale.format} color="var(--color-accent)" />
 }
 
 // ── Metric card ───────────────────────────────────────────────────────────────
@@ -169,10 +221,11 @@ function MetricCard({ label, unit, latestValue, latestDate, placeholder, onSave 
 
 // ── Chart ─────────────────────────────────────────────────────────────────────
 
-function MetricChart({ points, unit, color }: {
+function MetricChart({ points, unit, color, format: fmt }: {
   points: Array<{ date: string; value: number }>
   unit: string
   color: string
+  format?: (value: number) => string
 }) {
   return (
     <ResponsiveContainer width="100%" height={160}>
@@ -182,7 +235,7 @@ function MetricChart({ points, unit, color }: {
         <YAxis tick={{ fontSize: 10, fill: 'var(--color-text-muted)' }} domain={['auto', 'auto']} />
         <Tooltip
           contentStyle={{ backgroundColor: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 10, fontSize: 13 }}
-          formatter={(v) => [`${v} ${unit}`]}
+          formatter={(v) => [fmt ? fmt(Number(v)) : `${v} ${unit}`]}
         />
         <Line
           type="monotone"

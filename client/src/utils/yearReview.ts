@@ -1,4 +1,6 @@
 import type { ExternalYear, ServiceValues, YearSummary } from '../api/review'
+import { fromMiles, fromKg, formatWeight, formatLift, liftUnit } from './units'
+import type { DistanceUnit, WeightUnit } from './units'
 
 export type Theme = 'gold' | 'teal' | 'plum' | 'ember' | 'forest' | 'ink' | 'blue'
 
@@ -47,7 +49,13 @@ const linesOf = (v: ServiceValues | undefined, key: string): string[] => {
 const ranked = (items: string[], label: string): Row[] => items.map((t, i) => ({ label: i === 0 ? label : '', value: `${i + 1}  ${t}` }))
 
 /** Everything worth showing for the year, from your own logs first, then what was typed in from other apps. */
-export function buildSections(year: number, s: YearSummary | null, ext: ExternalYear | null, extPrev: ExternalYear | null): Section[] {
+export function buildSections(
+  year: number, s: YearSummary | null, ext: ExternalYear | null, extPrev: ExternalYear | null,
+  units: { distance: DistanceUnit; weight: WeightUnit } = { distance: 'mi', weight: 'kg' },
+): Section[] {
+  // Distances here are in miles and weights in kg: written in the chosen units
+  const mi = (miles: number) => `${num(fromMiles(miles, units.distance))} ${units.distance}`
+  const wt = (kg: number) => (units.weight === 'st' ? formatWeight(kg, 'st') : `${num(fromKg(kg, units.weight))} ${units.weight}`)
   const out: Section[] = []
 
   if (s) {
@@ -56,16 +64,16 @@ export function buildSections(year: number, s: YearSummary | null, ext: External
     if (m.active_days > 0 || m.miles_total > 0) {
       out.push({
         key: 'movement', title: 'On the move', theme: 'teal',
-        headline: { value: `${num(m.miles_total)} mi`, label: 'run and walked' },
+        headline: { value: `${mi(m.miles_total)}`, label: 'run and walked' },
         rows: [
           { label: 'Days active', value: String(m.active_days), note: vs(m.active_days, p?.active_days, p?.year) },
-          { label: 'Distance', value: `${num(m.miles_total)} mi`, note: vs(m.miles_total, p?.miles_total, p?.year) },
-          { label: 'Runs', value: `${m.runs} (${num(m.miles_run)} mi)` },
-          { label: 'Walks', value: `${m.walks} (${num(m.miles_walked)} mi)` },
+          { label: 'Distance', value: `${mi(m.miles_total)}`, note: vs(m.miles_total, p?.miles_total, p?.year) },
+          { label: 'Runs', value: `${m.runs} (${mi(m.miles_run)})` },
+          { label: 'Walks', value: `${m.walks} (${mi(m.miles_walked)})` },
           ...(m.hours > 0 ? [{ label: 'Time moving', value: `${num(m.hours)} hrs` }] : []),
-          ...(m.longest_run_miles > 0 ? [{ label: 'Longest run', value: `${num(m.longest_run_miles)} mi` }] : []),
+          ...(m.longest_run_miles > 0 ? [{ label: 'Longest run', value: `${mi(m.longest_run_miles)}` }] : []),
           ...(m.fastest_5k ? [{ label: 'Fastest 5K', value: mmss(m.fastest_5k.seconds) }] : []),
-          ...(m.best_month ? [{ label: 'Biggest month', value: `${monthName(m.best_month.month)} (${num(m.best_month.miles)} mi)` }] : []),
+          ...(m.best_month ? [{ label: 'Biggest month', value: `${monthName(m.best_month.month)} (${mi(m.best_month.miles)})` }] : []),
         ],
       })
     }
@@ -78,8 +86,8 @@ export function buildSections(year: number, s: YearSummary | null, ext: External
         rows: [
           ...(w.sessions ? [{ label: 'Sessions', value: String(w.sessions), note: vs(w.sessions, p?.weights_sessions, p?.year) }] : []),
           { label: 'Sets logged', value: String(w.sets) },
-          ...(w.volume_kg > 0 ? [{ label: 'Total lifted', value: `${num(w.volume_kg / 1000)} tonnes` }] : []),
-          ...(w.heaviest ? [{ label: 'Heaviest set', value: `${w.heaviest.exercise}, ${num(w.heaviest.kg)} kg × ${w.heaviest.reps}` }] : []),
+          ...(w.volume_kg > 0 ? [{ label: 'Total lifted', value: liftUnit(units.weight) === 'kg' ? `${num(w.volume_kg / 1000)} tonnes` : `${num(Math.round(fromKg(w.volume_kg, 'lb')))} lb` }] : []),
+          ...(w.heaviest ? [{ label: 'Heaviest set', value: `${w.heaviest.exercise}, ${formatLift(w.heaviest.kg, units.weight)} × ${w.heaviest.reps}` }] : []),
           ...ranked(w.top_exercises.map((e) => `${e.exercise} (${e.sets} sets)`), 'Most done'),
         ],
       })
@@ -161,9 +169,9 @@ export function buildSections(year: number, s: YearSummary | null, ext: External
       const diff = Math.round((bd.weight_end - bd.weight_start) * 10) / 10
       out.push({
         key: 'body', title: 'Body', theme: 'gold',
-        headline: { value: `${diff > 0 ? '+' : '−'}${num(Math.abs(diff))} kg`, label: 'over the year' },
+        headline: { value: `${diff > 0 ? '+' : '−'}${wt(Math.abs(diff))}`, label: 'over the year' },
         rows: [
-          { label: 'Weight', value: `${num(bd.weight_start)} → ${num(bd.weight_end)} kg` },
+          { label: 'Weight', value: `${wt(bd.weight_start)} → ${wt(bd.weight_end)}` },
           ...(bd.body_fat_start !== null && bd.body_fat_end !== null ? [{ label: 'Body fat', value: `${num(bd.body_fat_start)} → ${num(bd.body_fat_end)} %` }] : []),
         ],
       })
@@ -193,10 +201,10 @@ export function buildSections(year: number, s: YearSummary | null, ext: External
     const dist = numOf(st, 'distance_mi')
     out.push({
       key: 'strava', title: 'Strava', theme: 'ember',
-      headline: dist !== undefined ? { value: `${num(dist)} mi`, label: 'total distance' } : { value: textOf(st, 'top_sport') ?? '', label: 'top sport' },
+      headline: dist !== undefined ? { value: `${mi(dist)}`, label: 'total distance' } : { value: textOf(st, 'top_sport') ?? '', label: 'top sport' },
       rows: [
         ...(numOf(st, 'days_active') !== undefined ? [{ label: 'Days active', value: String(numOf(st, 'days_active')), note: vs(numOf(st, 'days_active') as number, numOf(pv, 'days_active'), year - 1) }] : []),
-        ...(dist !== undefined ? [{ label: 'Distance', value: `${num(dist)} mi`, note: vs(dist, numOf(pv, 'distance_mi'), year - 1) }] : []),
+        ...(dist !== undefined ? [{ label: 'Distance', value: `${mi(dist)}`, note: vs(dist, numOf(pv, 'distance_mi'), year - 1) }] : []),
         ...(numOf(st, 'time_hours') !== undefined ? [{ label: 'Time', value: `${num(numOf(st, 'time_hours') as number)} hrs`, note: vs(numOf(st, 'time_hours') as number, numOf(pv, 'time_hours'), year - 1) }] : []),
         ...(numOf(st, 'elevation_ft') !== undefined ? [{ label: 'Elevation', value: `${num(numOf(st, 'elevation_ft') as number)} ft`, note: vs(numOf(st, 'elevation_ft') as number, numOf(pv, 'elevation_ft'), year - 1) }] : []),
         ...(textOf(st, 'top_sport') ? [{ label: 'Top sport', value: textOf(st, 'top_sport') as string }] : []),
