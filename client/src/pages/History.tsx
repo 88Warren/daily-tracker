@@ -19,6 +19,7 @@ import { getCustomGoals, getCustomGoalHistory } from '../api/customGoals'
 import type { CustomGoalHistory } from '../api/customGoals'
 import { useAuth } from '../components/AuthContext'
 import { useUnits } from '../components/UnitsContext'
+import { hoursAndMinutes } from '../components/WellnessCards'
 import { fromKm, fromMiles, isMilesUnit, distanceLabel, distanceWord, distanceShort, weightScale, liftScale, formatLift, trim } from '../utils/units'
 import type { TrendsResponse, TrendPoint, LiftPoint, YearlyGoal, WorkoutDay, WorkoutSet, ParkrunEntry, Book } from '../types'
 
@@ -133,6 +134,12 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
   }
 
   // Bucket daily points into weeks or months for bar charts
+  /** Like bucketPoints, but each bar is the average a day over the days that have data (steps), not the total. */
+  function averagePoints(points: TrendPoint[]): Array<{ label: string; value: number }> {
+    const counts = bucketPoints(points.map((p) => ({ ...p, value: 1 })))
+    return bucketPoints(points).map((b, i) => ({ ...b, value: counts[i].value ? Math.round(b.value / counts[i].value) : 0 }))
+  }
+
   function bucketPoints(points: TrendPoint[]): Array<{ label: string; value: number }> {
     if (mode === 'month') {
       // bucket by day-of-month groups of 7
@@ -424,6 +431,42 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
             </Card>
           )}
 
+          {/* ── Steps and sleep (from the watch) ── */}
+          {data.has?.steps && (
+            <Card>
+              <PanelHeader title={mode === 'month' ? 'Steps a day' : 'Steps, average a day'} />
+              <BarChartPanel
+                buckets={averagePoints(data.steps_daily ?? [])}
+                color="var(--color-accent)"
+                emptyMsg="No steps synced in this period."
+                whole
+              />
+              {(data.steps_daily ?? []).length > 0 && (
+                <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', marginTop: 6 }}>
+                  {Math.round((data.steps_daily ?? []).reduce((s, p) => s + p.value, 0) / (data.steps_daily ?? []).length).toLocaleString('en-GB')} a day on average,{' '}
+                  {(data.steps_daily ?? []).reduce((s, p) => s + p.value, 0).toLocaleString('en-GB')} in all
+                </p>
+              )}
+            </Card>
+          )}
+          {data.has?.sleep && (
+            <Card>
+              <PanelHeader title="Sleep" />
+              <LineChartPanel
+                points={(data.sleep_daily ?? []).map((p) => ({ ...p, date: fmtDate(p.date) }))}
+                unit=""
+                format={(h) => hoursAndMinutes(Math.abs(h) * 60)}
+                color="var(--color-accent)"
+                emptyMsg="No sleep recorded in this period."
+              />
+              {(data.sleep_daily ?? []).length > 0 && (
+                <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', marginTop: 6 }}>
+                  {hoursAndMinutes(((data.sleep_daily ?? []).reduce((s, p) => s + p.value, 0) / (data.sleep_daily ?? []).length) * 60)} a night on average
+                </p>
+              )}
+            </Card>
+          )}
+
           {/* ── 5K times ── */}
           {show('five_k') && (
             <Card>
@@ -571,9 +614,11 @@ interface BarChartPanelProps {
   buckets: Array<{ label: string; value: number }>
   color: string
   emptyMsg: string
+  /** Whole numbers with thousands separators (steps), instead of one decimal place */
+  whole?: boolean
 }
 
-function BarChartPanel({ buckets, color, emptyMsg }: BarChartPanelProps) {
+function BarChartPanel({ buckets, color, emptyMsg, whole = false }: BarChartPanelProps) {
   const hasData = buckets.some((b) => b.value > 0)
   if (!hasData) return <EmptyMsg msg={emptyMsg} />
 
@@ -582,10 +627,10 @@ function BarChartPanel({ buckets, color, emptyMsg }: BarChartPanelProps) {
       <BarChart data={buckets} margin={{ top: 5, right: 8, left: -20, bottom: 0 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
         <XAxis dataKey="label" tick={{ fontSize: 10, fill: 'var(--color-text-muted)' }} />
-        <YAxis tick={{ fontSize: 10, fill: 'var(--color-text-muted)' }} />
+        <YAxis tick={{ fontSize: 10, fill: 'var(--color-text-muted)' }} tickFormatter={whole ? (v: number) => (v >= 1000 ? `${Math.round(v / 100) / 10}k` : String(v)) : undefined} />
         <Tooltip
           contentStyle={{ backgroundColor: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 10, fontSize: 13 }}
-          formatter={(v) => [Number(v).toFixed(1)]}
+          formatter={(v) => [whole ? Math.round(Number(v)).toLocaleString('en-GB') : Number(v).toFixed(1)]}
         />
         <Bar dataKey="value" fill={color} radius={[2, 2, 0, 0]} />
       </BarChart>

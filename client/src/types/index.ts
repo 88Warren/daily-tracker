@@ -417,6 +417,9 @@ export interface AppSettings {
   /** How distances and weights are shown. Not set means miles and kg. */
   distance_unit?: 'mi' | 'km'
   weight_unit?: 'kg' | 'lb' | 'st'
+  /** Your goals for the watch's steps (a day) and sleep (hours a night). Not set means none of your own. */
+  steps_target?: number
+  sleep_target?: number
 }
 
 export interface AppSettingsResponse {
@@ -454,8 +457,11 @@ export interface TrendsResponse {
   lift_points: LiftPoint[]
   /** Timed runs of 4.8 to 5.3 km; value is the time in minutes scaled to exactly 5 km */
   run_5k_points: Array<{ date: string; km: number; minutes: number; value: number }>
+  /** From the watch: steps a day, and sleep in hours a night */
+  steps_daily?: TrendPoint[]
+  sleep_daily?: TrendPoint[]
   /** What the account has ever logged, so charts with no data at all can be left out */
-  has?: { workouts: boolean; weight: boolean; body_fat: boolean; lifts: boolean; alcohol: boolean; distance: boolean; five_k: boolean }
+  has?: { workouts: boolean; weight: boolean; body_fat: boolean; lifts: boolean; alcohol: boolean; distance: boolean; five_k: boolean; steps?: boolean; sleep?: boolean }
 }
 
 // ── API response shapes ───────────────────────────────────────────────────────

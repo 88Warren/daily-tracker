@@ -28,6 +28,8 @@ export const BUILT_IN_CARDS: CatalogCard[] = [
   { id: 'week:weights_sessions', label: 'Weights sessions', group: 'week' },
   { id: 'week:alcohol',           label: 'Alcohol week log', group: 'week' },
   { id: 'week:drink_free',       label: 'Drink-free days',  group: 'week' },
+  { id: 'week:steps',            label: 'Steps (Garmin)',   group: 'week' },
+  { id: 'week:sleep',            label: 'Sleep (Garmin)',   group: 'week' },
 
   // Month
   { id: 'body:weight',         label: 'Weight',            group: 'month' },

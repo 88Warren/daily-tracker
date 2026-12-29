@@ -86,7 +86,8 @@ export function Settings() {
     alcohol_weekly_target: 14,
     theme: 'light',
   })
-  const [appEdits, setAppEdits] = useState<Partial<AppSettings>>({})
+  // null clears a goal that can be removed
+  const [appEdits, setAppEdits] = useState<{ [K in keyof AppSettings]?: AppSettings[K] | null }>({})
 
   // ── Custom goal state ───────────────────────────────────────────────────────
   const [customGoals, setCustomGoals] = useState<CustomGoal[]>([])
@@ -226,7 +227,7 @@ export function Settings() {
   const feeders = customGoals.filter((g) => g.period !== 'year' && ['counter', 'toggle', 'value'].includes(g.input_type))
   // Steps and sleep come from Garmin, which is for the owner's account only
   const rowsFor = (group: 'day' | 'week' | 'month') => cardsFor(group)
-    .filter((c) => !notOwner || (c.id !== 'day:steps' && c.id !== 'day:sleep'))
+    .filter((c) => !notOwner || !['day:steps', 'day:sleep', 'week:steps', 'week:sleep'].includes(c.id))
     .map((c) => ({ id: c.id, label: distanceLabel(c.label, units.distance) }))
 
   function editGoal(id: number, patch: CustomGoalInput) {
@@ -342,7 +343,14 @@ export function Settings() {
   ]
 
   function appField(key: keyof AppSettings) {
-    return String(appEdits[key] ?? appSettings[key] ?? '')
+    if (key in appEdits) return appEdits[key] == null ? '' : String(appEdits[key])
+    return String(appSettings[key] ?? '')
+  }
+
+  /** Steps and sleep goals: empty means no goal of your own (steps then follow Garmin's goal). */
+  function setOptionalField(key: 'steps_target' | 'sleep_target', val: string) {
+    const n = parseFloat(val)
+    setAppEdits((prev) => ({ ...prev, [key]: val.trim() === '' || !(n > 0) ? null : n }))
   }
 
   function setAppField(key: keyof Omit<AppSettings, 'theme'>, val: string) {
@@ -402,6 +410,18 @@ export function Settings() {
                     />
                   </label>
                 ))}
+              </div>
+              <div style={{ ...fieldGrid, marginTop: 'var(--space-3)' }}>
+                <label style={fieldStyle}>
+                  <span style={labelStyle}>Steps <span style={mutedXs}>(a day, from Garmin)</span></span>
+                  <input type="number" inputMode="numeric" min={0} step={500} value={appField('steps_target')} placeholder="Garmin's goal"
+                    onChange={(e) => setOptionalField('steps_target', e.target.value)} style={inputStyle} onFocus={focusIn} onBlur={focusOut} />
+                </label>
+                <label style={fieldStyle}>
+                  <span style={labelStyle}>Sleep <span style={mutedXs}>(hours a night)</span></span>
+                  <input type="number" inputMode="decimal" min={0} step={0.5} value={appField('sleep_target')} placeholder="No goal"
+                    onChange={(e) => setOptionalField('sleep_target', e.target.value)} style={inputStyle} onFocus={focusIn} onBlur={focusOut} />
+                </label>
               </div>
               <VisibilityList rows={rowsFor('day')} hidden={hiddenIds} onToggle={toggleHidden} />
               <div style={{ ...labelStyle, fontWeight: 700, margin: 'var(--space-5) 0 var(--space-2)' }}>Weekly</div>

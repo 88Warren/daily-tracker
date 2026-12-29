@@ -5,7 +5,7 @@
  */
 export const BLANK_USER_HIDDEN_CARDS: string[] = [
   'day:pressups', 'day:calories', 'day:protein', 'day:alcohol', 'day:weights', 'day:run', 'day:walk', 'day:steps', 'day:sleep',
-  'week:run_miles', 'week:walk_miles', 'week:weights_sessions', 'week:alcohol', 'week:drink_free',
+  'week:run_miles', 'week:walk_miles', 'week:weights_sessions', 'week:alcohol', 'week:drink_free', 'week:steps', 'week:sleep',
   'body:weight', 'body:fat', 'body:weight_chart', 'body:fat_chart',
   'month:trelai_parkrun', 'month:tourist_parkrun', 'month:alcohol', 'month:books', 'month:audiobooks',
 ]

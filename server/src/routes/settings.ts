@@ -17,6 +17,9 @@ const ALLOWED_KEYS = new Set([
   // How distances and weights are shown and typed in. Data is stored in km and kg either way.
   'distance_unit',
   'weight_unit',
+  // Your goals for steps (a day) and sleep (hours a night), from the watch
+  'steps_target',
+  'sleep_target',
 ])
 // Settings that only take one of a few words
 const CHOICES: Record<string, string[]> = {
@@ -25,7 +28,12 @@ const CHOICES: Record<string, string[]> = {
   theme: ['light', 'dark'],
 }
 // Targets that can be removed again (null), because a goal is optional
-const CLEARABLE = new Set(['water_target', 'kcal_target', 'protein_target'])
+const CLEARABLE = new Set(['water_target', 'kcal_target', 'protein_target', 'steps_target', 'sleep_target'])
+// Sensible ranges for number settings that have one
+const RANGES: Record<string, [number, number]> = {
+  steps_target: [100, 100000],
+  sleep_target: [1, 16],
+}
 
 // GET /api/settings — returns all settings as a flat object
 router.get('/', (_req: Request, res: Response) => {
@@ -45,6 +53,15 @@ router.get('/', (_req: Request, res: Response) => {
 router.put('/', (req: Request, res: Response) => {
   const db = getDb()
   const body = (req.body ?? {}) as Record<string, unknown>
+  for (const [key, [lo, hi]] of Object.entries(RANGES)) {
+    const v = body[key]
+    if (v === null || v === undefined || v === '') continue
+    const n = Number(v)
+    if (!Number.isFinite(n) || n < lo || n > hi) {
+      res.status(400).json({ error: `${key} must be from ${lo} to ${hi}` })
+      return
+    }
+  }
   for (const [key, allowed] of Object.entries(CHOICES)) {
     if (key in body && body[key] !== null && body[key] !== undefined && !allowed.includes(String(body[key]))) {
       res.status(400).json({ error: `${key} must be one of ${allowed.join(', ')}` })

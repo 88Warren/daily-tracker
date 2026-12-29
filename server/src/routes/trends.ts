@@ -99,6 +99,13 @@ router.get('/', (req: Request, res: Response) => {
     ORDER BY date, id
   `).all(start, end) as Array<{ date: string; km: number; minutes: number; value: number }>
 
+  // ── Steps and sleep (from the watch) ──────────────────────────────────────
+  const stepsDaily = db.prepare('SELECT date, steps AS value FROM daily_wellness WHERE steps IS NOT NULL AND date >= ? AND date <= ? ORDER BY date')
+    .all(start, end) as Array<{ date: string; value: number }>
+  // Hours, to one decimal place
+  const sleepDaily = db.prepare('SELECT date, ROUND(sleep_minutes / 60.0, 1) AS value FROM daily_wellness WHERE sleep_minutes IS NOT NULL AND date >= ? AND date <= ? ORDER BY date')
+    .all(start, end) as Array<{ date: string; value: number }>
+
   // What this account has ever logged, so a new account can leave out charts it has no data for
   const any = (sql: string) => !!db.prepare(sql).get()
   const has = {
@@ -108,6 +115,8 @@ router.get('/', (req: Request, res: Response) => {
     lifts: any('SELECT 1 FROM workout_sets WHERE kg IS NOT NULL LIMIT 1'),
     alcohol: any('SELECT 1 FROM drink_entries LIMIT 1') || any("SELECT 1 FROM habit_logs WHERE habit_key = 'drink_free' LIMIT 1"),
     distance: any('SELECT 1 FROM activity_entries LIMIT 1'),
+    steps: any('SELECT 1 FROM daily_wellness WHERE steps IS NOT NULL LIMIT 1'),
+    sleep: any('SELECT 1 FROM daily_wellness WHERE sleep_minutes IS NOT NULL LIMIT 1'),
     five_k: any(`SELECT 1 FROM activity_entries WHERE type = 'Run' AND minutes > 0 AND km >= ${FIVE_K_MIN_KM} AND km <= ${FIVE_K_MAX_KM} LIMIT 1`),
   }
   res.json({
@@ -125,6 +134,8 @@ router.get('/', (req: Request, res: Response) => {
     lift_exercises:   liftExercises.map((r) => r.exercise),
     lift_points:      liftPoints,
     run_5k_points:    run5kPoints,
+    steps_daily:      stepsDaily,
+    sleep_daily:      sleepDaily,
   })
 })
 

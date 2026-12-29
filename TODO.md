@@ -33,10 +33,10 @@ Last updated: 15 Dec 2026. All data is imported into production via the CSV impo
    - Bring yoga in from Garmin too, once new yearly goals can be added (item 1), so it can have its own goal. Strength sessions are not wanted.
    - Consider a notification a week or so before the Garmin key expires, not just after it stops working.
 5. **Garmin: sleep and steps**
-   - Built: daily steps and sleep come in from Garmin with each sync (a week at a time, because of Garmin's limits) and show as Steps and Sleep cards on Today (steps with a ring against Garmin's step goal; sleep with total time, score, deep and REM). They can be hidden in Settings.
-   - Still to do: check them on the real account with Preview (the response fields couldn't be checked against Garmin when this was built). Steps are only as fresh as the last watch and hourly sync.
-   - Goals for steps and sleep are made through the add-goal flow with Garmin as the data source (see item 7).
-   - Still to do, after item 1: their own goals (a daily steps target or hours of sleep), and showing them on the Week, Month and Year views and the Year in review. Today's steps ring uses Garmin's own step goal for now.
+   - Built: daily steps and sleep come in from Garmin with each sync and show on Today (Steps and Sleep cards), on the Week page (Steps this week: total, average a day and days the goal was met; Sleep this week: average a night and nights the goal was met), and on History (steps as an average a day, sleep in hours).
+   - Goals: Settings > Built-in targets and cards > Daily has Steps (a day) and Sleep (hours a night). Empty steps means Garmin's own step goal is used; empty sleep means no sleep goal. The rings on Today and the Week page use them.
+   - Still to do: check the numbers on the real account with Preview (Garmin's response fields couldn't be checked when this was built). Steps are only as fresh as the last watch and hourly sync.
+   - Later: Month and Year cards, the Year in review, and goals through the add-goal flow for other accounts (item 7; Garmin is owner-only for now).
 6. **Apple Health link (runs and walks built, steps and sleep still to do)**
    - Findings: Apple Health has no online API. The data stays on the iPhone (HealthKit), so only an app on the phone can read it. The web app already installs on iPhone from Safari (Share > Add to Home Screen), so no native app is needed for that.
    - Chosen route: the Health Auto Export iPhone app posts workouts to `/api/apple-health/ingest` with a token. Built: Settings > Apple Health (make a token, set-up steps, last-received status), the ingest endpoint, de-duplication with typed-in and Garmin runs, tests, README section.

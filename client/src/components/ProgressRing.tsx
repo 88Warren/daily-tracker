@@ -12,6 +12,8 @@ interface ProgressRingProps {
   hideMax?: boolean
   /** The limit is passed (a stay-under goal): the ring turns the warning colour. */
   over?: boolean
+  /** Text in the middle instead of the value, e.g. "7h 05m" */
+  display?: string
 }
 
 export function ProgressRing({
@@ -23,6 +25,7 @@ export function ProgressRing({
   sublabel,
   hideMax = false,
   over = false,
+  display,
 }: ProgressRingProps) {
   const radius = (size - strokeWidth) / 2
   const circumference = 2 * Math.PI * radius
@@ -80,7 +83,7 @@ export function ProgressRing({
           }}
         >
           <span style={{ fontSize: size >= 96 ? 'var(--text-xl)' : 'var(--text-sm)', fontWeight: 700, lineHeight: 1.1 }}>
-            {value}
+            {display ?? value}
           </span>
           {!hideMax && (
             <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>

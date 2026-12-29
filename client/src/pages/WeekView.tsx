@@ -4,6 +4,7 @@ import { useWeeklyGoals, weeklyGoalItems } from '../components/WeeklyGoals'
 import { useCustomGoals, customWeekItems } from '../components/CustomGoals'
 import { SettingsButton } from '../components/SettingsButton'
 import { WeekAlcohol } from '../components/WeekAlcohol'
+import { useWellnessWeek, wellnessWeekItems } from '../components/WellnessCards'
 import { PeriodButtons } from '../components/PeriodButtons'
 import { format } from 'date-fns'
 
@@ -21,6 +22,7 @@ const layoutStyle: React.CSSProperties = {
 export function WeekView() {
   const weekly = useWeeklyGoals()
   const custom = useCustomGoals()
+  const wellness = useWellnessWeek()
 
   const weekLabel = weekly.weekStart && weekly.weekEnd
     ? `${format(new Date(weekly.weekStart + 'T12:00:00'), 'd MMM')} – ${format(new Date(weekly.weekEnd + 'T12:00:00'), 'd MMM')}`
@@ -49,6 +51,7 @@ export function WeekView() {
         page="week"
         items={[
           ...weeklyGoalItems(weekly),
+          ...wellnessWeekItems(wellness),
           { id: 'week:alcohol', size: 'full', node: <WeekAlcohol onChange={weekly.reload} /> },
           ...customWeekItems(custom),
         ]}
