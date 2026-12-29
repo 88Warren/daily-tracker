@@ -190,9 +190,9 @@ export function buildExportFiles(): ZipFile[] {
   )
   add(
     'custom_goals.csv',
-    ['id', 'period', 'label', 'unit', 'target', 'input_type', 'direction', 'q1', 'q2', 'q3', 'q4', 'stopped_year'],
+    ['id', 'period', 'label', 'unit', 'target', 'input_type', 'direction', 'q1', 'q2', 'q3', 'q4', 'stopped_year', 'amount_target', 'amount_unit', 'extras'],
     all('SELECT * FROM custom_goals ORDER BY period, sort_order, id').map(
-      (r) => [r.id, r.period, r.label, r.unit, r.target, r.input_type, r.direction, r.q1, r.q2, r.q3, r.q4, r.stopped_year] as never,
+      (r) => [r.id, r.period, r.label, r.unit, r.target, r.input_type, r.direction, r.q1, r.q2, r.q3, r.q4, r.stopped_year, r.amount_target, r.amount_unit, r.extras] as never,
     ),
   )
   add(
@@ -205,9 +205,9 @@ export function buildExportFiles(): ZipFile[] {
 
   add(
     'custom_goal_sessions.csv',
-    ['date', 'goal', 'period', 'amount'],
-    all('SELECT s.date, g.label, g.period, s.amount FROM custom_goal_sessions s JOIN custom_goals g ON g.id = s.goal_id ORDER BY s.date, g.label, s.id').map(
-      (r) => [r.date, r.label, r.period, r.amount] as never,
+    ['date', 'goal', 'period', 'amount', 'times', 'note', 'choices'],
+    all('SELECT s.date, g.label, g.period, s.amount, s.times, s.note, s.choices FROM custom_goal_sessions s JOIN custom_goals g ON g.id = s.goal_id ORDER BY s.date, g.label, s.id').map(
+      (r) => [r.date, r.label, r.period, r.amount, r.times, r.note, r.choices] as never,
     ),
   )
   // ── Settings (no secrets: tokens live in a table that is never exported) ──

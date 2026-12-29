@@ -1,5 +1,5 @@
 import { getDb } from '../db/database'
-import { GoalRow, isoLocal, daysBetween } from './customGoals'
+import { GoalRow, goalDays, isoLocal, daysBetween } from './customGoals'
 import { FitnessPeriod, periodBounds, periodStarts } from './fitnessGoals'
 
 const r1 = (n: number) => Math.round(n * 10) / 10
@@ -23,12 +23,15 @@ interface Day { date: string; value: number; amount: number }
 function dailyValues(goal: GoalRow, start: string, end: string): Day[] {
   const db = getDb()
   if (goal.input_type === 'both') {
-    return db.prepare('SELECT date, COUNT(*) AS value, SUM(amount) AS amount FROM custom_goal_sessions WHERE goal_id = ? AND date >= ? AND date <= ? GROUP BY date ORDER BY date')
+    return db.prepare('SELECT date, SUM(times) AS value, SUM(amount) AS amount FROM custom_goal_sessions WHERE goal_id = ? AND date >= ? AND date <= ? GROUP BY date ORDER BY date')
       .all(goal.id, start, end) as Day[]
   }
-  const ids = chainIds(goal)
-  return db.prepare(`SELECT date, SUM(value) AS value, 0 AS amount FROM custom_goal_logs WHERE goal_id IN (${ids.map(() => '?').join(',')}) AND date >= ? AND date <= ? GROUP BY date ORDER BY date`)
-    .all(...ids, start, end) as Day[]
+  const byDate = new Map<string, number>()
+  for (const id of chainIds(goal)) {
+    const source = id === goal.id ? goal.source : ((db.prepare('SELECT source FROM custom_goals WHERE id = ?').get(id) as { source: string | null } | undefined)?.source ?? null)
+    for (const d of goalDays(id, source, start, end)) byDate.set(d.date, (byDate.get(d.date) ?? 0) + d.value)
+  }
+  return [...byDate.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, value]) => ({ date, value, amount: 0 }))
 }
 
 /**

@@ -61,7 +61,7 @@ Sign-in uses Google or a passkey (fingerprint, face or device PIN). No passwords
 - **Built-in trackers for new accounts:** some suggestions in Add goal are already built out as their own cards: Run, Walk, Lift weights, Press-ups, Read books, Listen to audiobooks, Less alcohol, Drink water, Calorie intake and Protein. Choosing one switches those cards on for that account and sets its goals (listed under Settings > Your trackers, where they can be edited or removed). Every other suggestion becomes a plain goal card. Each can also have a reminder (a time and weekdays), skipped once that day's run, drinks, water and so on are logged. They are defined in `server/src/utils/builtinGoals.ts`.
 - **Accounts:** kept in `<DB_PATH>/auth.db` (email, Google id, passkey public keys, sessions). Back it up with the rest of `DB_PATH`.
 - **Fingerprint:** after signing in with Google, add it on each device in Settings > Account. The login page then offers "Sign in with fingerprint". Passkeys only work on the hostname in `APP_ORIGIN` (https, or localhost).
-- **Profile:** `/profile` shows your email, with Change email (sign in with the new Google account to prove it is yours; your data stays with your profile), fingerprint sign-in, and Sign out. The owner also manages the list of who can register there. Garmin is for the owner's account only.
+- **Profile:** `/profile` shows your email, with Change email (sign in with the new Google account to prove it is yours; your data stays with your profile), fingerprint sign-in, and Sign out. The owner also manages the list of who can register there. Garmin is for the owner's account only. Apple Health is for every account.
 - **Try it locally:** run `npm run dev:login`. It starts the app with sign-in on, a throwaway database in `data/login-test` (your real data is not touched) and a "sign in as any email" box on the login page. Use `owner@test.local` to see the owner view and any other address to see a blank account. Delete `data/login-test` to start again.
 - **Setup:** in the Google Cloud console, add `<APP_ORIGIN>/api/auth/google/callback` to the OAuth client's redirect URIs, then set the variables in `server/.env.example`. With sign-in on, basic auth is no longer used.
 - **Per user:** the daily automatic backup covers every account (see Backups). The Garmin schedule is for the owner only. Push reminders run for every account (see below).
@@ -85,6 +85,10 @@ To restore: stop the app, copy the backup file over the database it came from (`
 
 ---
 
+## Colour
+
+Settings > Appearance > **Colour** changes the accent colour (buttons, progress rings, highlights) from gold to rose, coral, green, teal, blue or purple. Gold is the default. The last round swatch (a colour wheel until used) opens the device's colour picker for any colour you like. It is saved as `accent_custom` (`#RRGGBB`). A very light or very dark pick is nudged lighter or darker, keeping its hue, so the dark text on buttons, the rings and the highlighted text stay readable. It is saved per account, so every account, the original one included, picks its own, and it works in light and dark mode. The colours are in `client/src/styles/tokens.css` and the list in `client/src/utils/accents.ts`. To add a quick colour, add it to both, and to the allowed list in `server/src/routes/settings.ts`; a test checks the styles exist for each.
+
 ## Units
 
 Settings > Appearance has **Distance** (miles or kilometres) and **Weight** (kg, lb, or stone and pounds), saved per account. A new account starts on km and kg; the original account stays on miles and kg until changed.
@@ -103,8 +107,21 @@ A goal type for things you do in sessions, where each session takes a different 
 - **Logging:** type how much this session was and tap **Add session**. Each session keeps its own amount. **Undo last session** removes the latest one of the day. Past sessions can be added in Add past data.
 - **Where it shows:** a card with two progress bars on Today, Week or Month, depending on the timescale. Daily goals also show a week total on the Week page. History and the Year page chart the sessions and the amount.
 - **Which types a suggestion offers:** body weight and mood suggestions only offer their own type. Quit and reduce goals offer count, amount, yes/no and quit. Everything else offers count, amount, count and amount, and yes/no. A goal made from scratch offers those four, with quit, mood and body weight under "More types".
+- **Details with each session (optional):** when you add or edit the goal you can ask for a note and up to two drop-down choices with options you set, such as "Location: Home, Contrast centre, Lake". An extra box on Add session, "times", is for rounds: 3 rounds counts as 3 sessions, and the total amount goes in the amount box. Today's sessions are listed on the card with their details, and each can be removed. History (any range, including a year) lists the sessions with their details and shows how often each option was used.
 - **Limits:** a count and amount goal can't be changed to another type later, can't be a limit to stay under, and can't be filled in by or fill in another goal.
-- **Where it is stored:** `custom_goals` (with `amount_target` and `amount_unit`) and `custom_goal_sessions`, one row per session. The export has `custom_goal_sessions.csv`. Databases made before this are rebuilt once on start-up, so back up before deploying.
+- **Where it is stored:** `custom_goals` (with `amount_target` and `amount_unit`) and `custom_goal_sessions`, one row per session. The export has `custom_goal_sessions.csv` (with times, note and choices), and `custom_goals.csv` carries the amount target, unit and extras. Databases made before this are rebuilt once on start-up, so back up before deploying.
+
+## Goals filled in by the watch
+
+An amount goal can be filled in by Garmin instead of typed in: **Steps** (a day's total) or **Sleep** (hours a night). It is offered under "Filled in by" when adding or editing an amount goal, once the watch is connected or has synced (see "Garmin"). The Steps and Sleep suggestions pick it automatically.
+
+- **The watch wins for the day.** Any day Garmin has synced uses its figure, and anything typed in for that day is ignored. Days it has not synced use what you typed, so a missed sync does not leave a gap. Choosing "Nothing, I log it myself" goes back to typed entry, and nothing typed in is lost.
+- **Periods:** works for daily, weekly, monthly and yearly goals. Weekly, monthly and yearly goals add up the days, so a weekly sleep goal is total hours.
+- **Cards:** a goal fed by the watch says "from Garmin steps" and hides the typing box once today's figure is in.
+- **History, Year in review and reminders** use the same figures.
+- **Runs and walks** are not a source here. Use a Run, Walk or Run or walk goal (see "Run and walk goals"), which counts typed-in, Garmin and Apple Health entries together.
+- **Apple Health** steps and sleep are not brought in yet (see "Apple Health"). When they are, they can be added as sources the same way.
+- **Where it is stored:** `source` on `custom_goals`; the figures come from `daily_wellness`. Only amount goals can use a source.
 
 ## Run and walk goals
 
@@ -151,7 +168,7 @@ Settings > Apple Health brings runs and walks from your Apple Watch or iPhone in
 - **Connect:** in Settings > Apple Health make a token (shown once; only a hash is kept). In Health Auto Export create an automation with REST API, JSON, Data Type Workouts and Export Version 2. Set the URL to `https://<your address>/api/apple-health/ingest` and add the header `Authorization: Bearer <token>`. Turn off Include Route Data and Include Workout Metrics to keep requests small (the server accepts up to 2 MB). Tap Run Now to test, and use Manual Upload in the app for older runs.
 - **The phone sends, the server doesn't fetch:** runs arrive only when the phone is unlocked and Health Auto Export is allowed to refresh in the background, so they can be late. Its automations may need a paid upgrade.
 - **Same rules as Garmin:** only runs and walks with a distance are used. A run already in the app on the same day with about the same distance is linked, not added again, and a deleted activity stays deleted. A run already in from Garmin is skipped, and a Garmin sync links to a run that came from Apple Health, so a watch and a phone do not add it twice.
-- **Owner's account only,** like Garmin. The token is the only thing protecting the ingest address, so make a new one if it leaks. A new token replaces the old one.
+- **Every account** has its own token in its own Settings. The token says whose runs these are, so they go into that account's own tracker only. The token is the only thing protecting the ingest address, so make a new one if it leaks. A new token replaces the account's old one, and the old one stops working. (Garmin is still for the original account only.)
 - **Not checked on a real phone:** the request format comes from Health Auto Export's documentation. Run Now, then read the message under Settings > Apple Health.
 ---
 ## Notifications

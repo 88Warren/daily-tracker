@@ -120,3 +120,155 @@
 
   --color-not-logged: #3A3630;
 }
+
+/* ── Accent colour ──
+   Gold is the default and lives in the rules above. Settings > Appearance > Colour sets data-accent on <html>
+   to one of these, replacing the accent family (and the tinted surface) in both light and dark. */
+
+:root[data-accent="rose"] {
+  --color-accent:        #D4788A;
+  --color-accent-light:  #F6E3E7;
+  --color-accent-dark:   #8F3349;
+  --color-surface-alt:   #F6E3E7;
+}
+:root[data-accent="rose"][data-theme="dark"] {
+  --color-accent:        #D4788A;
+  --color-accent-light:  #2E1D22;
+  --color-accent-dark:   #D4788A;
+  --color-surface-alt:   #2E1D22;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-accent="rose"]:not([data-theme="light"]) {
+    --color-accent:        #D4788A;
+    --color-accent-light:  #2E1D22;
+    --color-accent-dark:   #D4788A;
+    --color-surface-alt:   #2E1D22;
+  }
+}
+
+:root[data-accent="coral"] {
+  --color-accent:        #D9805F;
+  --color-accent-light:  #F7E4DB;
+  --color-accent-dark:   #8F4427;
+  --color-surface-alt:   #F7E4DB;
+}
+:root[data-accent="coral"][data-theme="dark"] {
+  --color-accent:        #D9805F;
+  --color-accent-light:  #2E2019;
+  --color-accent-dark:   #D9805F;
+  --color-surface-alt:   #2E2019;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-accent="coral"]:not([data-theme="light"]) {
+    --color-accent:        #D9805F;
+    --color-accent-light:  #2E2019;
+    --color-accent-dark:   #D9805F;
+    --color-surface-alt:   #2E2019;
+  }
+}
+
+:root[data-accent="green"] {
+  --color-accent:        #7FA67A;
+  --color-accent-light:  #E3EEDF;
+  --color-accent-dark:   #3F6A3B;
+  --color-surface-alt:   #E3EEDF;
+}
+:root[data-accent="green"][data-theme="dark"] {
+  --color-accent:        #7FA67A;
+  --color-accent-light:  #1E2A1D;
+  --color-accent-dark:   #7FA67A;
+  --color-surface-alt:   #1E2A1D;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-accent="green"]:not([data-theme="light"]) {
+    --color-accent:        #7FA67A;
+    --color-accent-light:  #1E2A1D;
+    --color-accent-dark:   #7FA67A;
+    --color-surface-alt:   #1E2A1D;
+  }
+}
+
+:root[data-accent="teal"] {
+  --color-accent:        #4FA6A0;
+  --color-accent-light:  #DDEEEC;
+  --color-accent-dark:   #1F6B66;
+  --color-surface-alt:   #DDEEEC;
+}
+:root[data-accent="teal"][data-theme="dark"] {
+  --color-accent:        #4FA6A0;
+  --color-accent-light:  #172A29;
+  --color-accent-dark:   #4FA6A0;
+  --color-surface-alt:   #172A29;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-accent="teal"]:not([data-theme="light"]) {
+    --color-accent:        #4FA6A0;
+    --color-accent-light:  #172A29;
+    --color-accent-dark:   #4FA6A0;
+    --color-surface-alt:   #172A29;
+  }
+}
+
+:root[data-accent="blue"] {
+  --color-accent:        #6A9BD1;
+  --color-accent-light:  #E1ECF7;
+  --color-accent-dark:   #2F5F94;
+  --color-surface-alt:   #E1ECF7;
+}
+:root[data-accent="blue"][data-theme="dark"] {
+  --color-accent:        #6A9BD1;
+  --color-accent-light:  #1A2433;
+  --color-accent-dark:   #6A9BD1;
+  --color-surface-alt:   #1A2433;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-accent="blue"]:not([data-theme="light"]) {
+    --color-accent:        #6A9BD1;
+    --color-accent-light:  #1A2433;
+    --color-accent-dark:   #6A9BD1;
+    --color-surface-alt:   #1A2433;
+  }
+}
+
+:root[data-accent="purple"] {
+  --color-accent:        #9C86CF;
+  --color-accent-light:  #ECE6F6;
+  --color-accent-dark:   #5E4596;
+  --color-surface-alt:   #ECE6F6;
+}
+:root[data-accent="purple"][data-theme="dark"] {
+  --color-accent:        #9C86CF;
+  --color-accent-light:  #241E33;
+  --color-accent-dark:   #9C86CF;
+  --color-surface-alt:   #241E33;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-accent="purple"]:not([data-theme="light"]) {
+    --color-accent:        #9C86CF;
+    --color-accent-light:  #241E33;
+    --color-accent-dark:   #9C86CF;
+    --color-surface-alt:   #241E33;
+  }
+}
+
+/* A colour of your own: utils/accents.ts works out these four values from the colour that was picked */
+:root[data-accent="custom"] {
+  --color-accent:        var(--custom-accent);
+  --color-accent-light:  var(--custom-light);
+  --color-accent-dark:   var(--custom-dark);
+  --color-surface-alt:   var(--custom-light);
+}
+:root[data-accent="custom"][data-theme="dark"] {
+  --color-accent:        var(--custom-accent);
+  --color-accent-light:  var(--custom-dark-light);
+  --color-accent-dark:   var(--custom-accent);
+  --color-surface-alt:   var(--custom-dark-light);
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-accent="custom"]:not([data-theme="light"]) {
+    --color-accent:        var(--custom-accent);
+    --color-accent-light:  var(--custom-dark-light);
+    --color-accent-dark:   var(--custom-accent);
+    --color-surface-alt:   var(--custom-dark-light);
+  }
+}

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Card } from '../components/Card'
 import { Modal } from '../components/Modal'
 import { getYearlyGoals, getWeeklyGoals, updateYearlyTarget, updateWeeklyTarget, stopTrackingGoal, getUntrackedGoals, trackGoalAgain } from '../api/goals'
@@ -19,11 +19,15 @@ import { TrackersSettings } from '../components/TrackersSettings'
 import { BuiltInTrackersSettings } from '../components/BuiltInTrackersSettings'
 import { useTrackers } from '../components/TrackersContext'
 import { AddGoalFlow } from '../components/AddGoalFlow'
+import { ACCENTS, DEFAULT_ACCENT, applyAccent, deriveCustomAccent, isAccent, isHexColour } from '../utils/accents'
+import type { AccentKey } from '../utils/accents'
 import { FitnessGoalsSettings } from '../components/FitnessGoals'
+import { ExtrasFields, NO_EXTRAS, extrasValid } from '../components/GoalExtras'
 import { ReminderFields } from '../components/ReminderFields'
 import { getBackupInfo, runBackupNow } from '../api/backup'
 import type { BackupInfo } from '../api/backup'
-import { getCustomGoals, createCustomGoal, updateCustomGoal } from '../api/customGoals'
+import { getCustomGoals, createCustomGoal, updateCustomGoal, getGoalSources } from '../api/customGoals'
+import type { GoalSource } from '../api/customGoals'
 import { useLayout } from '../components/LayoutContext'
 import { cardsFor } from '../cardCatalog'
 import { btnGold, btnGoldOutline, cardTitle } from '../styles/buttons'
@@ -205,6 +209,7 @@ export function Settings() {
         setWeeklyEdits(weeklyEditsFor(weekly.goals))
 
         document.documentElement.dataset.theme = appData.settings.theme
+        applyAccent(appData.settings.accent, appData.settings.accent_custom)
       })
       .catch(() => setError(true))
       .finally(() => setLoading(false))
@@ -284,6 +289,7 @@ export function Settings() {
       setAppSettings(result.settings)
       setAppEdits({})
       document.documentElement.dataset.theme = result.settings.theme
+      applyAccent(result.settings.accent, result.settings.accent_custom)
       await Promise.all(
         weeklyGoals.map((g) => {
           const typed = parseFloat(weeklyEdits[g.goal_key])
@@ -325,6 +331,32 @@ export function Settings() {
 
   // ── Theme / daily fields ────────────────────────────────────────────────────
   const currentTheme = appSettings.theme
+  const customHex = isHexColour(appSettings.accent_custom) ? appSettings.accent_custom : null
+  // A colour of your own only counts once one has been picked
+  const currentAccent: AccentKey = isAccent(appSettings.accent) && (appSettings.accent !== 'custom' || customHex) ? appSettings.accent : DEFAULT_ACCENT
+  async function chooseAccent(next: AccentKey, hex?: string) {
+    const prev = currentAccent
+    const prevHex = customHex
+    if (next === prev && next !== 'custom') return
+    const colour = hex ?? customHex ?? undefined
+    applyAccent(next, colour)
+    setAppSettings((a) => ({ ...a, accent: next, ...(colour ? { accent_custom: colour } : {}) }))
+    try {
+      await updateSettings({ accent: next, ...(next === 'custom' && colour ? { accent_custom: colour } : {}) })
+    } catch {
+      // could not save: put the old colour back
+      applyAccent(prev, prevHex)
+      setAppSettings((a) => ({ ...a, accent: prev, ...(prevHex ? { accent_custom: prevHex } : {}) }))
+    }
+  }
+  // Dragging in the colour picker changes the page straight away and saves once it has settled
+  const pickTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  function pickColour(hex: string) {
+    applyAccent('custom', hex)
+    setAppSettings((a) => ({ ...a, accent: 'custom', accent_custom: hex }))
+    if (pickTimer.current) clearTimeout(pickTimer.current)
+    pickTimer.current = setTimeout(() => { void chooseAccent('custom', hex) }, 500)
+  }
   async function toggleTheme() {
     const prev = currentTheme
     const next = prev === 'light' ? 'dark' : 'light'
@@ -604,6 +636,40 @@ export function Settings() {
           </button>
         </div>
 
+        <div style={{ marginTop: 'var(--space-4)' }}>
+          <span style={labelStyle}>Colour</span>
+          <span style={{ display: 'block', ...mutedXs, marginBottom: 'var(--space-2)' }}>
+            {currentAccent === 'custom' ? `Your own colour, ${customHex}` : ACCENTS.find((a) => a.key === currentAccent)?.label}
+          </span>
+          <div role="radiogroup" aria-label="Colour" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+            {ACCENTS.map((a) => (
+              <button
+                key={a.key} type="button" role="radio" aria-checked={a.key === currentAccent} aria-label={a.label} title={a.label}
+                onClick={() => chooseAccent(a.key)}
+                style={swatchStyle(a.swatch, a.key === currentAccent)}
+              />
+            ))}
+            {/* Any colour: a swatch that opens the device's colour picker. It shows the colour once one has been picked. */}
+            <label
+              title="Pick your own colour" aria-label="Pick your own colour"
+              style={{
+                ...swatchStyle(customHex ? deriveCustomAccent(customHex).accent : 'transparent', currentAccent === 'custom'),
+                position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
+                background: customHex ? deriveCustomAccent(customHex).accent : 'conic-gradient(#e66, #ec6, #8c6, #6cc, #68e, #c6c, #e66)',
+              }}
+            >
+              <input
+                type="color" value={customHex ?? '#C6A15B'} onChange={(e) => pickColour(e.target.value.toUpperCase())}
+                aria-label="Your own colour" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer', padding: 0, border: 0 }}
+              />
+            </label>
+          </div>
+          {currentAccent === 'custom' && (
+            <span style={{ display: 'block', ...mutedXs, marginTop: 'var(--space-2)' }}>
+              Very light or very dark colours are nudged so text and rings stay easy to read.
+            </span>
+          )}
+        </div>
         <UnitsSettings />
       </Card>
 
@@ -611,8 +677,8 @@ export function Settings() {
       <NotificationSettings />
       {/* ── Garmin ── */}
       {!notOwner && <GarminSettings />}
-      {/* ── Apple Health ── */}
-      {!notOwner && <AppleHealthSettings />}
+      {/* ── Apple Health: every account makes its own token ── */}
+      <AppleHealthSettings />
       {/* ── Your data ── */}
       <Card>
         <h2 style={titleStyle}>Your data</h2>
@@ -755,13 +821,41 @@ function goalSummary(g: CustomGoal, shown: boolean, weightUnit: WeightUnit): str
     : g.input_type === 'weight' ? `${g.direction === 'below' ? 'Lose to' : 'Gain to'} ${formatWeight(g.target, weightUnit)}`
     : g.input_type === 'toggle' ? `${n(g.target)} ${g.period === 'day' ? 'done' : 'days done'}`
     : g.input_type === 'both' ? `${n(g.target)} ${g.unit || 'sessions'} and ${n(g.amount_target ?? 0)}${g.amount_unit ? ` ${g.amount_unit}` : ''}`
-    : `${g.direction === 'below' ? 'Under ' : ''}${n(g.target)}${unit}`
+    : `${g.direction === 'below' ? 'Under ' : ''}${n(g.target)}${unit}${g.source_label ? ` from ${g.source_label}` : ''}`
   const when = g.input_type === 'quit' || g.input_type === 'mood' || g.input_type === 'weight' ? '' : `${PERIOD_NOUN[g.period][0].toUpperCase()}${PERIOD_NOUN[g.period].slice(1)} · `
   const parts = [`${when}${what}`]
   if (g.fed_by_id !== null) parts.push('added up from a shorter goal')
   if (g.remind_time) parts.push(`reminder ${g.remind_time}${g.period === 'day' && g.remind_days ? ` (${g.remind_days.split(',').map((d) => DAYS_SHORT[Number(d)]).join(' ')})` : ''}`)
   if (!shown) parts.push('hidden')
   return parts.join(' · ')
+}
+/** Let the watch fill in an amount goal, or go back to typing it in. Only offered once a watch is connected. */
+function SourceField({ goal, onChange }: { goal: CustomGoal; onChange: (patch: CustomGoalInput) => void }) {
+  const [sources, setSources] = useState<GoalSource[]>([])
+  useEffect(() => { getGoalSources().then(setSources).catch(() => {}) }, [])
+  if (sources.length === 0 && !goal.source) return null
+  const current = goal.source ?? ''
+  // A source this account no longer reports is still listed, so the goal can be unlinked
+  const options = sources.some((s) => s.key === current) || !current ? sources : [...sources, { key: current, label: goal.source_label ?? current, unit: '' }]
+  return (
+    <Field label="Filled in by">
+      <select value={current} onChange={(e) => onChange({ source: e.target.value || null })} style={inputStyle}>
+        <option value="">Nothing, I log it myself</option>
+        {options.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+      </select>
+    </Field>
+  )
+}
+/** The details a count and amount goal asks for. Edited as a draft and only saved while every choice is complete. */
+function ExtrasEditor({ goal, onChange }: { goal: CustomGoal; onChange: (patch: CustomGoalInput) => void }) {
+  const [draft, setDraft] = useState(goal.extras ?? NO_EXTRAS)
+  const ok = extrasValid(draft)
+  return (
+    <div>
+      <ExtrasFields value={draft} onChange={(next) => { setDraft(next); if (extrasValid(next)) onChange({ extras: next }) }} />
+      {!ok && <p style={{ ...mutedXs, color: 'var(--color-warning)', margin: '6px 0 0' }}>Not saved yet: every choice needs a name and two different options.</p>}
+    </div>
+  )
 }
 /** A body weight goal's target, typed in the chosen unit and saved in kg. */
 function WeightTargetField({ kg, onChange }: { kg: number; onChange: (kg: number) => void }) {
@@ -860,6 +954,8 @@ function GoalEditor({ goal, feeders, onChange, shown, onToggleShown }: {
           </Field>
         </div>
       )}
+      {goal.input_type === 'value' && !fed && <SourceField goal={goal} onChange={onChange} />}
+      {isBoth && <ExtrasEditor goal={goal} onChange={onChange} />}
       {goal.input_type === 'quit' && (
         <Field label="I stopped on">
           <input
@@ -878,7 +974,7 @@ function GoalEditor({ goal, feeders, onChange, shown, onToggleShown }: {
           />
         </Field>
       )}
-      {adds && (
+      {adds && !goal.source && (
         <Field label="Logged as">
           <Chips<GoalInputType>
             value={goal.input_type}
@@ -1097,4 +1193,13 @@ const chipOn: React.CSSProperties = {
   borderColor: 'var(--color-accent)',
   color: 'var(--color-accent-dark)',
   fontWeight: 600,
+}
+
+/** A round colour button in Settings > Appearance */
+function swatchStyle(colour: string, selected: boolean): React.CSSProperties {
+  return {
+    width: 34, height: 34, borderRadius: '50%', backgroundColor: colour, cursor: 'pointer', padding: 0, flexShrink: 0,
+    border: selected ? '3px solid var(--color-text-primary)' : '3px solid transparent',
+    boxShadow: selected ? '0 0 0 2px var(--color-surface) inset' : 'none',
+  }
 }

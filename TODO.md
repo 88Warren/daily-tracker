@@ -11,6 +11,7 @@ Last updated: 15 Dec 2026. All data is imported into production via the CSV impo
 2. **Multi-user login: daily backup for every user**
    - Done and live: sign-in, a separate database per user, and the allowed-email list (see README, "Sign-in and extra users").
    - Built: the daily backup now covers every account: the owner's database, each user's own database (`backups/users/<id>/tracker-backup.db`) and the accounts database (`backups/auth-backup.db`). See README, "Backups".
+   - Built: Apple Health is now available to every account. Each account makes its own token in Settings > Apple Health, and the phone's token decides whose database the runs go into. Garmin is still for the owner's account only.
    - Still to do: after the next deploy, check on the VPS that `/data/backups/users/` and `/data/backups/auth-backup.db` appear within a few minutes of start-up.
 3. **Off-server database backup**
    - Copy the whole `backups` folder, which now holds every user's backup and the accounts backup, not just the owner's.
@@ -39,18 +40,7 @@ Last updated: 15 Dec 2026. All data is imported into production via the CSV impo
      10. For automatic runs: turn the automation on, set a Sync Frequency, allow Background App Refresh for Health Auto Export, and turn off Low Power Mode. The phone must be unlocked for it to read Health.
    - **What to check when testing:** a run done on the watch shows once (not twice), with the right date, distance and time. Running Run Now again adds nothing new. A run already typed in is linked, not repeated. A run deleted in the tracker doesn't come back. If it fails, the red message in Settings > Apple Health says why (for example, Data Type isn't set to Workouts), and a 401 means the token or header is wrong.
    - Other routes if this isn't good enough: an Apple Shortcuts automation (free, fiddly), or an own native app or Capacitor wrapper (needs a paid Apple Developer account).
-   - Later: bring in steps and sleep the same way, once new yearly goals can be added (item 1). Garmin steps and sleep are built (see README, "Garmin") and can show how.
-6. **Custom goals: more field options**
-   - Add field types beyond the current ones, such as a drop-down list (with options set per goal) and a comments field.
-   - Decide how each type is entered on the daily card and how it shows in the Week, Month and Year views and the history (for example, how a drop-down value or a comment counts towards progress, if at all).
-   - Let a goal record extra details against each entry, beyond whether the goal was met. Example: a cold water dip goal of 5 minutes. A user may also want to log the location (such as a contrast therapy centre), the actual duration when it differs from the goal (longer than 5 minutes), or several 5-minute rounds in one session.
-   - Decide how extras are set up per goal (for example, optional extra fields such as location, duration, rounds and notes, chosen when the goal is created or edited).
-   - Decide how actual values count against the target (for example, 3 rounds of 5 minutes or one 12-minute dip still meets a 5-minute goal), and whether one day can hold more than one entry.
-   - Show the extras on the daily card and in history, and decide whether the Week, Month and Year views can total or summarise them (such as total minutes or most-used location).
-   - **Choose more than one goal type on one goal.** In the add-goal flow, let a goal be more than one type at once, such as count and amount together (cold dip: 3 dips, 5 minutes each), instead of picking a single type. Each chosen type gets its own target, and a goal can use any mix that makes sense.
-   - **How extra information is captured for different goals.** Decide whether extras are a fixed menu offered for every goal (location, duration, rounds, notes, a drop-down) or depend on the goal type. For example, a count goal could offer rounds and notes, an amount goal could offer the actual amount against the target, and a drop-down goal could offer its own options. Extras should be optional, so a simple goal stays simple.
-   - **Link a goal to a data source in the add-goal flow.** A new goal can be typed in by hand, or fed by Garmin (steps, sleep, runs and walks) or Apple Health (runs and walks). This gives steps and sleep their own goals: daily steps target, hours of sleep (Garmin steps and sleep goals are built for the owner's account, in Settings). Decide which goal types each source can feed (steps is an amount, sleep is an amount in hours, runs and walks are count and distance), and what happens when the data and a typed-in entry disagree.
-   - Related to item 1: decide the fields available when a new goal is added.
+   - Later: bring in steps and sleep the same way, once new yearly goals can be added (item 1). Once they are in, add them as goal sources in `SOURCES` (`server/src/utils/customGoals.ts`) so a goal can be filled in from Apple Health too. Garmin steps and sleep are built (see README, "Garmin") and can show how.
 
 ## Suggested (agreed, to look at tomorrow)
 

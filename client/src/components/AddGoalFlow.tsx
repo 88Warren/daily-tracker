@@ -3,13 +3,16 @@ import { TEMPLATE_CATEGORIES, typesFor } from './goalTemplates'
 import type { GoalTemplate } from './goalTemplates'
 import { useAuth } from './AuthContext'
 import { enableBuiltInGoal, getBuiltInGoals } from '../api/builtinGoals'
+import { getGoalSources } from '../api/customGoals'
+import type { GoalSource } from '../api/customGoals'
 import type { BuiltInFeature } from '../api/builtinGoals'
 import { ReminderFields, defaultReminder } from './ReminderFields'
 import type { ReminderValue } from './ReminderFields'
 import { btnGold, btnGoldOutline } from '../styles/buttons'
-import type { CustomGoal, CustomGoalInput, GoalDirection, GoalInputType, GoalPeriod } from '../types'
+import type { CustomGoal, CustomGoalInput, GoalDirection, GoalExtras, GoalInputType, GoalPeriod } from '../types'
 import { useUnits } from './UnitsContext'
 import { useWeightEntry } from './WeightInput'
+import { ExtrasFields, NO_EXTRAS, extrasValid } from './GoalExtras'
 import { AddFitnessGoal, FITNESS_SUGGESTIONS } from './FitnessGoals'
 import { fromMiles, toMiles, isMilesUnit, distanceLabel } from '../utils/units'
 
@@ -79,6 +82,11 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
   // Count and amount goals: the amount to reach and its unit (the goal's target is the number of sessions)
   const [amountTarget, setAmountTarget] = useState('')
   const [amountUnit, setAmountUnit] = useState('minutes')
+  const [extras, setExtras] = useState<GoalExtras>(NO_EXTRAS)
+  // Amount goals the watch can fill in: which sources this account has, and the one chosen ('' means typed in by hand)
+  const [sources, setSources] = useState<GoalSource[]>([])
+  const [source, setSource] = useState('')
+  useEffect(() => { getGoalSources().then(setSources).catch(() => {}) }, [])
   // Which ways of logging this goal are offered. A suggestion offers only the ones that fit it.
   const [typeOptions, setTypeOptions] = useState<GoalInputType[]>(typesFor(undefined))
   const [custom, setCustom] = useState(false)
@@ -123,6 +131,8 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
     setMoreTypes(false)
     setAmountTarget(t?.amount_target ? String(t.amount_target) : '')
     setAmountUnit(t?.amount_unit ?? 'minutes')
+    setExtras(NO_EXTRAS)
+    setSource(t?.source && sources.some((s) => s.key === t.source) ? t.source : '')
     setLabel(t?.label ?? '')
     // A suggestion in miles ("Cycle 20 miles") becomes km for someone using km. Your own goals keep the unit you give them.
     const kmSuggestion = !!t && isMilesUnit(t.unit) && km
@@ -176,7 +186,7 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
   const fedGoal = !special && inputType !== 'both' && chosenPeriod === 'year' && fedBy !== ''
   // What the shorter goals would be, worked out from this one. Yes/no goals count days, so a daily one is 1.
   const round1 = (n: number) => Math.round(n * 10) / 10
-  const canBreakDown = !special && inputType !== 'both' && !fedGoal && (chosenPeriod === 'week' || chosenPeriod === 'month')
+  const canBreakDown = !special && inputType !== 'both' && !source && !fedGoal && (chosenPeriod === 'week' || chosenPeriod === 'month')
   const suggestedWeekly = targetNum > 0 ? Math.max(inputType === 'toggle' ? 1 : 0.1, round1(targetNum / 4.3)) : 0
   const suggestedDaily = inputType === 'toggle' ? 1 : targetNum > 0 ? Math.max(0.1, round1(targetNum / (chosenPeriod === 'week' ? 7 : 30))) : 0
   const weeklyTarget = parseFloat(weeklyOverride ?? String(suggestedWeekly))
@@ -189,7 +199,7 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
     && (!needsTarget || targetNum > 0)
     && (fedGoal || inputType !== 'counter' || stepNum > 0)
     && (inputType !== 'quit' || /^\d{4}-\d{2}-\d{2}$/.test(quitSince))
-    && (inputType !== 'both' || (Number.isInteger(targetNum) && parseFloat(amountTarget) > 0))
+    && (inputType !== 'both' || (Number.isInteger(targetNum) && parseFloat(amountTarget) > 0 && extrasValid(extras)))
     && breakDownOk
   const per = PERIODS.find((p) => p.value === effectivePeriod)!.per
 
@@ -210,12 +220,14 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
         await onCreate({
           ...common, input_type: 'both', unit: unit.trim() || 'sessions', target: targetNum,
           amount_target: parseFloat(amountTarget), amount_unit: amountUnit.trim(),
+          ...(extras.note || extras.choices.length ? { extras } : {}),
         })
         onDone()
       }
       else {
         const shared = {
           unit: unit.trim(),
+          ...(inputType === 'value' && source ? { source } : {}),
           input_type: inputType,
           step: inputType === 'counter' ? stepNum : 1,
           direction: (inputType === 'toggle' ? 'above' : direction) as GoalDirection,
@@ -425,6 +437,26 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
         </label>
       )}
 
+      {inputType === 'value' && sources.length > 0 && (
+        <label style={fieldStyle}>
+          <span style={fieldLabel}>Filled in by</span>
+          <select
+            value={source}
+            onChange={(e) => {
+              setSource(e.target.value)
+              const picked = sources.find((s) => s.key === e.target.value)
+              if (picked && unit.trim() === '') setUnit(picked.unit)
+            }}
+            style={inputStyle}
+          >
+            <option value="">Nothing, I log it myself</option>
+            {sources.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+          </select>
+          <span style={{ ...muted, fontSize: 'var(--text-xs)' }}>
+            {source ? 'The watch figure is used for each day it has synced. Days it has not synced use what you type in.' : 'Or let your Garmin watch fill it in.'}
+          </span>
+        </label>
+      )}
       {inputType === 'both' && (
         <>
           <label style={fieldStyle}>
@@ -442,6 +474,7 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
             </div>
             <span style={{ ...muted, fontSize: 'var(--text-xs)' }}>Each time you log a session you say how much it was, so every session can be different. The goal is met when both are reached.</span>
           </label>
+          <ExtrasFields value={extras} onChange={setExtras} />
         </>
       )}
       {inputType === 'counter' && (

@@ -313,6 +313,7 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
                 {`${g.total} ${g.total === 1 ? 'session' : 'sessions'}, ${Math.round((g.amount_total ?? 0) * 10) / 10}${g.amount_unit ? ` ${g.amount_unit}` : ''} in total`}
                 {g.days_logged ? ` over ${g.days_logged} ${g.days_logged === 1 ? 'day' : 'days'}` : ''}
               </p>
+              <SessionDetails goal={g} />
             </Card>
           ) : (
             <Card key={g.id}>
@@ -900,6 +901,40 @@ function FitnessMeasureHistoryRow({ m, mode }: { m: FitnessMeasureHistory; mode:
       <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>{shown(m.target)} {noun} a {word}</div>
       <BarChartPanel buckets={buckets} color="var(--color-accent)" emptyMsg={`Nothing logged for this target in this period.`} />
       <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', marginTop: 6 }}>{summary}</p>
+    </div>
+  )
+}
+
+/** Sessions of a count and amount goal with their notes and choices, and which option of each choice was used most. */
+function SessionDetails({ goal }: { goal: CustomGoalHistory }) {
+  const [all, setAll] = useState(false)
+  const sessions = goal.sessions ?? []
+  const detailed = sessions.some((s) => s.note || Object.keys(s.choices).length > 0 || s.times > 1)
+  if (!detailed) return null
+  const shown = all ? sessions : sessions.slice(0, 8)
+  const unit = goal.amount_unit ? ` ${goal.amount_unit}` : ''
+  const small: React.CSSProperties = { color: 'var(--color-text-muted)', fontSize: 'var(--text-xs)' }
+  return (
+    <div style={{ marginTop: 'var(--space-3)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+      {(goal.choice_counts ?? []).map((c) => (
+        <div key={c.label} style={{ fontSize: 'var(--text-sm)' }}>
+          <span style={{ fontWeight: 600 }}>{c.label}: </span>
+          {c.options.map((o) => `${o.option} ${o.count}`).join(', ')}
+        </div>
+      ))}
+      <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+        {shown.map((s) => (
+          <li key={s.id} style={{ fontSize: 'var(--text-sm)', overflowWrap: 'anywhere' }}>
+            <span style={small}>{format(new Date(s.date + 'T12:00'), 'd MMM')}</span>{' '}
+            {[`${Math.round(s.amount * 10) / 10}${unit}`, s.times > 1 ? `${s.times} times` : '', ...Object.values(s.choices), s.note ? `"${s.note}"` : ''].filter(Boolean).join(' · ')}
+          </li>
+        ))}
+      </ul>
+      {sessions.length > 8 && (
+        <button type="button" onClick={() => setAll((a) => !a)} style={{ ...small, background: 'none', border: 0, padding: 0, textDecoration: 'underline', cursor: 'pointer', textAlign: 'left', fontFamily: 'var(--font-sans)' }}>
+          {all ? 'Show fewer' : `Show all ${sessions.length} sessions`}
+        </button>
+      )}
     </div>
   )
 }

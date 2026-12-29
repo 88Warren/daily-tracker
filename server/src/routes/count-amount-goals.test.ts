@@ -1,6 +1,7 @@
 import request from 'supertest'
 import app from '../index'
 import { getDb } from '../db/database'
+import { readZipEntry } from '../utils/zip'
 
 const DATE = '2026-03-11' // a Wednesday; its week is 2026-03-09 to 2026-03-15
 
@@ -136,5 +137,117 @@ describe('count and amount goals: history and export', () => {
     expect(h).toMatchObject({ total: 3, amount_total: 95, days_logged: 2, amount_target: 90 })
     expect(h.points).toEqual([{ date: '2026-03-10', value: 1 }, { date: '2026-03-11', value: 2 }])
     expect(h.amount_points).toEqual([{ date: '2026-03-10', value: 45 }, { date: '2026-03-11', value: 50 }])
+  })
+})
+
+describe('count and amount goals: extra details', () => {
+  const plunge = {
+    period: 'week', label: 'Cold plunge', input_type: 'both', target: 3, unit: 'dips', amount_target: 15, amount_unit: 'minutes',
+    extras: { note: true, choices: [{ label: 'Location', options: ['Home', 'Contrast centre', 'Lake'] }] },
+  }
+
+  it('saves the extras with the goal', async () => {
+    const g = await create(plunge)
+    expect((await find(g.id)).extras).toEqual({ note: true, choices: [{ label: 'Location', options: ['Home', 'Contrast centre', 'Lake'] }] })
+  })
+
+  it('shows no extras for a goal made without them', async () => {
+    const g = await create()
+    expect((await find(g.id)).extras).toEqual({ note: false, choices: [] })
+  })
+
+  it('refuses extras that make no sense', async () => {
+    const post = (extras: unknown) => request(app).post('/api/custom-goals').send({ ...plunge, extras })
+    expect((await post('notes')).status).toBe(400)
+    expect((await post({ note: 'yes' })).status).toBe(400)
+    expect((await post({ choices: [{ label: '', options: ['a', 'b'] }] })).status).toBe(400)
+    expect((await post({ choices: [{ label: 'Where', options: ['only one'] }] })).status).toBe(400)
+    expect((await post({ choices: [{ label: 'Where', options: ['a', 'A'] }] })).status).toBe(400)
+    expect((await post({ choices: [{ label: 'A', options: ['a', 'b'] }, { label: 'a', options: ['a', 'b'] }] })).status).toBe(400)
+    expect((await post({ choices: [1, 2, 3].map((n) => ({ label: `C${n}`, options: ['a', 'b'] })) })).status).toBe(400)
+    const other = await request(app).post('/api/custom-goals').send({ period: 'day', label: 'Water', target: 3, extras: { note: true } })
+    expect(other.status).toBe(400)
+  })
+
+  it('can change its extras later', async () => {
+    const g = await create(plunge)
+    expect((await request(app).put(`/api/custom-goals/${g.id}`).send({ extras: { note: false, choices: [] } })).status).toBe(200)
+    expect((await find(g.id)).extras).toEqual({ note: false, choices: [] })
+  })
+
+  it('keeps a note, a choice and the number of rounds with each session', async () => {
+    const g = await create(plunge)
+    const res = await request(app).post(`/api/custom-goals/${g.id}/sessions`).send({ date: DATE, amount: 15, times: 3, note: ' Felt great ', choices: { Location: 'Lake' } })
+    expect(res.status).toBe(201)
+    const found = await find(g.id)
+    expect(found.today_sessions).toEqual([{ id: res.body.id, amount: 15, times: 3, note: 'Felt great', choices: { Location: 'Lake' } }])
+  })
+
+  it('counts rounds as that many sessions', async () => {
+    const g = await create(plunge)
+    await request(app).post(`/api/custom-goals/${g.id}/sessions`).send({ date: DATE, amount: 15, times: 3 })
+    await session(g.id, 5)
+    expect(await find(g.id)).toMatchObject({ current: 4, amount_current: 20, today_value: 4 })
+  })
+
+  it('refuses details the goal does not ask for', async () => {
+    const plain = await create()
+    const send = (id: number, body: Record<string, unknown>) => request(app).post(`/api/custom-goals/${id}/sessions`).send({ date: DATE, amount: 5, ...body })
+    expect((await send(plain.id, { note: 'hi' })).status).toBe(400)
+    const g = await create(plunge)
+    expect((await send(g.id, { choices: { Location: 'Moon' } })).status).toBe(400)
+    expect((await send(g.id, { choices: { Where: 'Lake' } })).status).toBe(400)
+    expect((await send(g.id, { times: 0 })).status).toBe(400)
+    expect((await send(g.id, { times: 1.5 })).status).toBe(400)
+    expect((await send(g.id, { note: 'x'.repeat(501) })).status).toBe(400)
+    expect((await send(g.id, { note: '', choices: { Location: '' } })).status).toBe(201)
+  })
+
+  it('removes one chosen session', async () => {
+    const g = await create(plunge)
+    const a = await session(g.id, 5)
+    await session(g.id, 7)
+    expect((await request(app).delete(`/api/custom-goals/${g.id}/sessions/${a.body.id}`)).status).toBe(200)
+    expect((await find(g.id)).current).toBe(1)
+    expect((await request(app).delete(`/api/custom-goals/${g.id}/sessions/${a.body.id}`)).status).toBe(404)
+    const other = await create(plunge)
+    const b = await session(other.id, 5)
+    expect((await request(app).delete(`/api/custom-goals/${g.id}/sessions/${b.body.id}`)).status).toBe(404) // another goal's session
+  })
+})
+
+describe('count and amount goals: history of the details', () => {
+  const plunge = {
+    period: 'week', label: 'Cold plunge', input_type: 'both', target: 3, unit: 'dips', amount_target: 15, amount_unit: 'minutes',
+    extras: { note: true, choices: [{ label: 'Location', options: ['Home', 'Lake', 'Spa'] }] },
+  }
+  const add = (id: number, date: string, body: Record<string, unknown>) => request(app).post(`/api/custom-goals/${id}/sessions`).send({ date, amount: 5, ...body })
+
+  it('lists the sessions with their details, newest first, and tallies each choice', async () => {
+    const g = await create(plunge)
+    await add(g.id, '2026-03-02', { choices: { Location: 'Lake' }, note: 'cold' })
+    await add(g.id, '2026-03-05', { choices: { Location: 'Home' }, times: 3 })
+    await add(g.id, '2026-03-09', { choices: { Location: 'Lake' } })
+    await add(g.id, '2026-03-10', {})
+    const res = await request(app).get('/api/custom-goals/history?start=2026-03-01&end=2026-03-31')
+    const h = res.body.goals.find((x: { id: number }) => x.id === g.id)
+    expect(h.sessions.map((s: { date: string }) => s.date)).toEqual(['2026-03-10', '2026-03-09', '2026-03-05', '2026-03-02'])
+    expect(h.sessions[3]).toMatchObject({ note: 'cold', choices: { Location: 'Lake' }, times: 1 })
+    expect(h.choice_counts).toEqual([{ label: 'Location', options: [{ option: 'Home', count: 3 }, { option: 'Lake', count: 2 }] }])
+    expect(h.total).toBe(6) // 1 + 3 + 1 + 1
+  })
+
+  it('exports the details', async () => {
+    const g = await create(plunge)
+    await add(g.id, '2026-03-02', { choices: { Location: 'Lake' }, note: 'cold', times: 2 })
+    const res = await request(app).get('/api/export').buffer(true).parse((r, cb) => {
+      const chunks: Buffer[] = []
+      r.on('data', (c: Buffer) => chunks.push(c))
+      r.on('end', () => cb(null, Buffer.concat(chunks)))
+    })
+    const text = (name: string) => readZipEntry(res.body as Buffer, name)?.toString('utf8') ?? ''
+    expect(text('custom_goal_sessions.csv')).toContain('date,goal,period,amount,times,note,choices')
+    expect(text('custom_goal_sessions.csv')).toContain('2026-03-02,Cold plunge,week,5,2,cold,"{""Location"":""Lake""}"')
+    expect(text('custom_goals.csv')).toContain('amount_target,amount_unit,extras')
   })
 })

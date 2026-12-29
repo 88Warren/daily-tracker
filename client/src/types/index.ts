@@ -334,6 +334,11 @@ export type GoalInputType = 'counter' | 'toggle' | 'value' | 'quit' | 'mood' | '
 export type GoalDisplay = 'ring' | 'bar' | 'number'
 export type GoalDirection = 'above' | 'below'
 
+/** Details a count and amount goal asks for with each session: an optional note and up to two drop-down choices. */
+export interface GoalChoice { label: string; options: string[] }
+export interface GoalExtras { note: boolean; choices: GoalChoice[] }
+export interface GoalSession { id: number; amount: number; times: number; note: string | null; choices: Record<string, string> }
+
 export interface CustomGoal {
   id: number
   period: GoalPeriod
@@ -372,6 +377,13 @@ export interface CustomGoal {
   amount_unit?: string
   amount_current?: number
   today_amount?: number
+  /** What each session asks for, and today's sessions with those details. */
+  extras?: GoalExtras | null
+  today_sessions?: GoalSession[]
+  /** Amount goals fed by the watch: the source key and name, and whether today's number came from it. */
+  source?: string | null
+  source_label?: string | null
+  source_today?: boolean
   /** Day goals only. */
   week_total?: number
   week_target?: number
@@ -404,6 +416,8 @@ export interface CustomGoalInput {
   q4?: number | null
   amount_target?: number
   amount_unit?: string
+  extras?: GoalExtras
+  source?: string | null
 }
 
 export interface CustomGoalsResponse {
@@ -423,6 +437,10 @@ export interface AppSettings {
   pressups_target: number
   alcohol_weekly_target: number
   theme: 'light' | 'dark'
+  /** Accent colour (see utils/accents.ts). Not set means gold. */
+  accent?: string
+  /** The colour used when accent is 'custom', as #RRGGBB */
+  accent_custom?: string
   /** Optional trackers, 1 on or 0 off. Not set means on. */
   track_food?: number
   track_water?: number

@@ -10,6 +10,10 @@ const ALLOWED_KEYS = new Set([
   'pressups_target',
   'alcohol_weekly_target',
   'theme',
+  // Accent colour, gold unless changed
+  'accent',
+  // The colour behind accent = custom, as #RRGGBB
+  'accent_custom',
   // Optional trackers: 1 on, 0 off. Not set means on (the original account).
   'track_food',
   'track_water',
@@ -26,6 +30,7 @@ const CHOICES: Record<string, string[]> = {
   distance_unit: ['mi', 'km'],
   weight_unit: ['kg', 'lb', 'st'],
   theme: ['light', 'dark'],
+  accent: ['gold', 'rose', 'coral', 'green', 'teal', 'blue', 'purple', 'custom'],
 }
 // Targets that can be removed again (null), because a goal is optional
 const CLEARABLE = new Set(['water_target', 'kcal_target', 'protein_target', 'steps_target', 'sleep_target'])
@@ -61,6 +66,10 @@ router.put('/', (req: Request, res: Response) => {
       res.status(400).json({ error: `${key} must be from ${lo} to ${hi}` })
       return
     }
+  }
+  if (body.accent_custom !== undefined && body.accent_custom !== null && !/^#[0-9a-fA-F]{6}$/.test(String(body.accent_custom))) {
+    res.status(400).json({ error: 'accent_custom must be a colour like #3A7BD5' })
+    return
   }
   for (const [key, allowed] of Object.entries(CHOICES)) {
     if (key in body && body[key] !== null && body[key] !== undefined && !allowed.includes(String(body[key]))) {

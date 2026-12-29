@@ -39,6 +39,74 @@ export interface GoalRow {
   /** count and amount goals: the amount to reach (target is the number of sessions) and its unit */
   amount_target: number | null
   amount_unit: string
+  /** count and amount goals: the details asked for with each session, as JSON (see parseExtras) */
+  extras: string | null
+  /** amount goals fed by the watch: a key of SOURCES, or null when typed in by hand */
+  source: string | null
+}
+
+// ── Data sources ──────────────────────────────────────────────────────────────
+/**
+ * Amount goals can be fed by the watch. Garmin steps and sleep are kept per day in daily_wellness.
+ * Where the watch has a value for a day it is used, and anything typed in for that day is ignored.
+ * Days the watch has not synced fall back to what was typed in.
+ */
+export const SOURCES = {
+  garmin_steps: { label: 'Garmin steps', column: 'steps', divisor: 1, unit: 'steps' },
+  garmin_sleep: { label: 'Garmin sleep', column: 'sleep_minutes', divisor: 60, unit: 'hours' },
+} as const
+export type SourceKey = keyof typeof SOURCES
+export const isSource = (v: unknown): v is SourceKey => typeof v === 'string' && Object.prototype.hasOwnProperty.call(SOURCES, v)
+
+/** What a goal has for each day from start to end, and whether the day's value came from the watch. */
+export function goalDays(goalId: number, source: string | null, start: string, end: string): Array<{ date: string; value: number; from_source: boolean }> {
+  const db = getDb()
+  const typed = db.prepare('SELECT date, value FROM custom_goal_logs WHERE goal_id = ? AND date >= ? AND date <= ? ORDER BY date').all(goalId, start, end) as Array<{ date: string; value: number }>
+  if (!isSource(source)) return typed.map((t) => ({ ...t, from_source: false }))
+  const { column, divisor } = SOURCES[source] // the column comes from the fixed list above, never from the request
+  const watched = db.prepare(`SELECT date, ${column} AS v FROM daily_wellness WHERE ${column} IS NOT NULL AND date >= ? AND date <= ?`).all(start, end) as Array<{ date: string; v: number }>
+  const days = new Map<string, { value: number; from_source: boolean }>(typed.map((t) => [t.date, { value: t.value, from_source: false }]))
+  for (const w of watched) days.set(w.date, { value: Math.round((w.v / divisor) * 100) / 100, from_source: true })
+  return [...days.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, d]) => ({ date, ...d }))
+}
+
+// ── Extra details for sessions ────────────────────────────────────────────────
+export interface GoalChoice { label: string; options: string[] }
+export interface GoalExtras { note: boolean; choices: GoalChoice[] }
+export const NO_EXTRAS: GoalExtras = { note: false, choices: [] }
+
+/** The extras saved on a goal. Anything missing or unreadable means none. */
+export function parseExtras(raw: string | null | undefined): GoalExtras {
+  if (!raw) return NO_EXTRAS
+  try {
+    const v = JSON.parse(raw) as Partial<GoalExtras>
+    return { note: !!v.note, choices: Array.isArray(v.choices) ? v.choices : [] }
+  } catch {
+    return NO_EXTRAS
+  }
+}
+
+/** Checks extras sent by the app. Returns the cleaned value, or the reason it was refused. */
+export function cleanExtras(v: unknown): { error: string } | { extras: GoalExtras } {
+  if (v === null || v === undefined) return { extras: NO_EXTRAS }
+  if (typeof v !== 'object' || Array.isArray(v)) return { error: 'extras must be an object' }
+  const { note, choices } = v as { note?: unknown; choices?: unknown }
+  if (note !== undefined && typeof note !== 'boolean') return { error: 'extras.note must be true or false' }
+  const out: GoalChoice[] = []
+  if (choices !== undefined) {
+    if (!Array.isArray(choices) || choices.length > 2) return { error: 'A goal can have up to 2 choices' }
+    for (const c of choices as Array<{ label?: unknown; options?: unknown }>) {
+      const label = typeof c?.label === 'string' ? c.label.trim() : ''
+      if (!label || label.length > 30) return { error: 'Each choice needs a name (max 30 characters)' }
+      if (out.some((o) => o.label.toLowerCase() === label.toLowerCase())) return { error: 'Choices need different names' }
+      if (!Array.isArray(c.options) || c.options.length < 2 || c.options.length > 12) return { error: `${label} needs 2 to 12 options` }
+      const options = (c.options as unknown[]).map((o) => (typeof o === 'string' ? o.trim() : ''))
+      if (options.some((o) => !o || o.length > 30)) return { error: 'Each option needs text (max 30 characters)' }
+      if (new Set(options.map((o) => o.toLowerCase())).size !== options.length) return { error: `${label} has the same option twice` }
+      out.push({ label, options })
+    }
+  }
+  return { extras: { note: note === true, choices: out } }
 }
 
 // ── Date helpers (local time, so dates never shift across midnight/UTC) ──────
@@ -68,9 +136,10 @@ export function daysBetween(from: string, to: string): number {
 // ── Computed progress ────────────────────────────────────────────────────────
 export function withProgress(g: GoalRow, date: Date) {
   const db = getDb()
-  const sum = (goalId: number, start: string, end: string) =>
-    (db.prepare('SELECT COALESCE(SUM(value), 0) AS t FROM custom_goal_logs WHERE goal_id = ? AND date >= ? AND date <= ?')
-      .get(goalId, start, end) as { t: number }).t
+  const sum = (goalId: number, start: string, end: string) => {
+    const source = goalId === g.id ? g.source : ((db.prepare('SELECT source FROM custom_goals WHERE id = ?').get(goalId) as { source: string | null } | undefined)?.source ?? null)
+    return goalDays(goalId, source, start, end).reduce((n, d) => n + d.value, 0)
+  }
   const day = isoLocal(date)
   const week = weekBounds(date)
   const y = date.getFullYear()
@@ -79,13 +148,20 @@ export function withProgress(g: GoalRow, date: Date) {
     ...g,
     rollup: !!g.rollup,
     today_value: sum(g.id, day, day),
+    source_label: isSource(g.source) ? SOURCES[g.source].label : null,
+    // true when today's number came from the watch, so typing one in would be ignored
+    source_today: isSource(g.source) && goalDays(g.id, g.source, day, day).some((d) => d.from_source),
   }
   if (g.input_type === 'both') {
+    // Each session counts as many times as it was done (rounds), so three rounds in one go count three
     const total = (start: string, end: string) =>
-      db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS a FROM custom_goal_sessions WHERE goal_id = ? AND date >= ? AND date <= ?')
+      db.prepare('SELECT COALESCE(SUM(times), 0) AS n, COALESCE(SUM(amount), 0) AS a FROM custom_goal_sessions WHERE goal_id = ? AND date >= ? AND date <= ?')
         .get(g.id, start, end) as { n: number; a: number }
     const today = total(day, day)
     out.today_value = today.n
+    out.extras = parseExtras(g.extras)
+    out.today_sessions = (db.prepare('SELECT id, amount, times, note, choices FROM custom_goal_sessions WHERE goal_id = ? AND date = ? ORDER BY id').all(g.id, day) as Array<{ id: number; amount: number; times: number; note: string | null; choices: string | null }>)
+      .map((s) => ({ id: s.id, amount: s.amount, times: s.times, note: s.note, choices: s.choices ? JSON.parse(s.choices) : {} }))
     out.today_amount = Math.round(today.a * 1000) / 1000
     const span = g.period === 'day' ? { start: day, end: day }
       : g.period === 'week' ? week

@@ -39,6 +39,9 @@ export interface CustomGoalHistory {
   amount_unit?: string
   amount_total?: number
   amount_points?: Array<{ date: string; value: number }>
+  /** count and amount goals: each session with its details, newest first, and how often each option was used */
+  sessions?: Array<{ id: number; date: string; amount: number; times: number; note: string | null; choices: Record<string, string> }>
+  choice_counts?: Array<{ label: string; options: Array<{ option: string; count: number }> }>
   total: number
   days_logged: number
   points: Array<{ date: string; value: number }>
@@ -54,11 +57,27 @@ export async function resetQuitGoal(id: number, date?: string): Promise<void> {
 }
 
 /** Count and amount goals: add one session with its own amount. */
-export async function addGoalSession(id: number, payload: { date?: string; amount: number }): Promise<void> {
+export async function addGoalSession(
+  id: number,
+  payload: { date?: string; amount: number; times?: number; note?: string; choices?: Record<string, string> },
+): Promise<void> {
   await api.post(`/custom-goals/${id}/sessions`, payload)
 }
 
 /** Take the latest session of that day away again. */
 export async function removeLatestGoalSession(id: number, date: string): Promise<void> {
   await api.delete(`/custom-goals/${id}/sessions/latest`, { params: { date } })
+}
+
+/** Take one session away. */
+export async function removeGoalSession(id: number, sessionId: number): Promise<void> {
+  await api.delete(`/custom-goals/${id}/sessions/${sessionId}`)
+}
+
+export interface GoalSource { key: string; label: string; unit: string }
+
+/** The data sources an amount goal can be filled in from on this account. */
+export async function getGoalSources(): Promise<GoalSource[]> {
+  const res = await api.get<{ sources: GoalSource[] }>('/custom-goals/sources')
+  return res.data.sources
 }

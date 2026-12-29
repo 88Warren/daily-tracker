@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { lazy, Suspense, useEffect } from 'react'
 import { Header } from './components/Header'
+import { applyAccent } from './utils/accents'
 import { LayoutProvider } from './components/LayoutContext'
 import { Dashboard } from './pages/Dashboard'
 import { AuthProvider, useAuth } from './components/AuthContext'
@@ -51,7 +52,7 @@ function Gate() {
 function Tracker() {
   useEffect(() => {
     getSettings()
-      .then((r) => { document.documentElement.dataset.theme = r.settings.theme })
+      .then((r) => { document.documentElement.dataset.theme = r.settings.theme; applyAccent(r.settings.accent, r.settings.accent_custom) })
       .catch(() => {/* leave default */})
   }, [])
   return (

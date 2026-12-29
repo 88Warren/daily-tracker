@@ -306,10 +306,14 @@ function initSchema(db: Database.Database): void {
   // A yearly goal of your own can be stopped from a given year on; its logs are kept
   try { db.exec(`ALTER TABLE custom_goals ADD COLUMN stopped_year INTEGER`) } catch { /* already exists */ }
   // Quit goals (date stopped, best run), body weight goals (starting weight) and goal reminders
-  for (const col of ['quit_since TEXT', 'best_days INTEGER NOT NULL DEFAULT 0', 'start_value REAL', 'remind_time TEXT', 'remind_days TEXT', 'amount_target REAL', "amount_unit TEXT NOT NULL DEFAULT ''"]) {
+  for (const col of ['quit_since TEXT', 'best_days INTEGER NOT NULL DEFAULT 0', 'start_value REAL', 'remind_time TEXT', 'remind_days TEXT', 'amount_target REAL', "amount_unit TEXT NOT NULL DEFAULT ''", 'extras TEXT', 'source TEXT']) {
     try { db.exec(`ALTER TABLE custom_goals ADD COLUMN ${col}`) } catch { /* already exists */ }
   }
   upgradeCustomGoalsTable(db)
+  // Details kept with each session of a count and amount goal: how many times (rounds), a note, and the choices made
+  for (const col of ['times INTEGER NOT NULL DEFAULT 1', 'note TEXT', 'choices TEXT']) {
+    try { db.exec(`ALTER TABLE custom_goal_sessions ADD COLUMN ${col}`) } catch { /* already exists */ }
+  }
   try { db.exec(`ALTER TABLE activity_entries ADD COLUMN source TEXT`) } catch { /* already exists */ }
   try { db.exec(`ALTER TABLE drink_entries ADD COLUMN source TEXT`) } catch { /* already exists */ }
   try { db.exec(`ALTER TABLE workout_sets ADD COLUMN superset_with TEXT`) } catch { /* already exists */ }

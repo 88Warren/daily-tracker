@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express'
 import { getDb } from '../db/database'
-import { GoalRow, INPUT_TYPES, DAILY_ONLY_TYPES, isoLocal, parseDate, weekBounds, withProgress, daysBetween } from '../utils/customGoals'
+import { GoalRow, SOURCES, cleanExtras, goalDays, isSource, parseExtras, INPUT_TYPES, DAILY_ONLY_TYPES, isoLocal, parseDate, weekBounds, withProgress, daysBetween } from '../utils/customGoals'
 
 const router = Router()
 
@@ -67,6 +67,10 @@ function validate(body: Record<string, unknown>, partial: boolean): { error?: st
     fields.display = body.display as string
   }
   if ('rollup' in body) fields.rollup = body.rollup ? 1 : 0
+  if ('source' in body) {
+    if (body.source !== null && !isSource(body.source)) return fail(`source must be one of: ${Object.keys(SOURCES).join(', ')}, or null`)
+    fields.source = body.source as string | null
+  }
   if ('amount_target' in body) {
     if (!isNum(body.amount_target) || body.amount_target <= 0) return fail('amount_target must be a number above 0')
     fields.amount_target = body.amount_target
@@ -129,6 +133,18 @@ router.get('/', (req: Request, res: Response) => {
   })
 })
 
+// GET /api/custom-goals/sources
+// The data sources a goal can be fed by on this account: Garmin steps and sleep, once the watch is connected or has synced.
+router.get('/sources', (_req: Request, res: Response) => {
+  const db = getDb()
+  const connected = !!db.prepare('SELECT 1 FROM garmin_connection WHERE id = 1').get()
+  const has = (column: string) => !!db.prepare(`SELECT 1 FROM daily_wellness WHERE ${column} IS NOT NULL LIMIT 1`).get()
+  res.json({
+    sources: Object.entries(SOURCES)
+      .filter(([, s]) => connected || has(s.column))
+      .map(([key, s]) => ({ key, label: s.label, unit: s.unit })),
+  })
+})
 // GET /api/custom-goals/history?start=YYYY-MM-DD&end=YYYY-MM-DD
 // What was logged for each daily, weekly and monthly goal in the range, for the History page.
 // Yearly goals are shown on the History page's goals card instead.
@@ -141,13 +157,27 @@ router.get('/history', (req: Request, res: Response) => {
   }
   const db = getDb()
   const goals = db.prepare("SELECT * FROM custom_goals WHERE period IN ('day','week','month') AND input_type NOT IN ('quit','weight') AND fed_by_id IS NULL ORDER BY sort_order, id").all() as GoalRow[]
-  const points = db.prepare('SELECT date, value FROM custom_goal_logs WHERE goal_id = ? AND date >= ? AND date <= ? AND value <> 0 ORDER BY date')
   // Count and amount goals: sessions a day, and the amount added up a day
-  const sessionDays = db.prepare('SELECT date, COUNT(*) AS value, SUM(amount) AS amount FROM custom_goal_sessions WHERE goal_id = ? AND date >= ? AND date <= ? GROUP BY date ORDER BY date')
+  const sessionDays = db.prepare('SELECT date, SUM(times) AS value, SUM(amount) AS amount FROM custom_goal_sessions WHERE goal_id = ? AND date >= ? AND date <= ? GROUP BY date ORDER BY date')
+  const sessionRows = db.prepare('SELECT id, date, amount, times, note, choices FROM custom_goal_sessions WHERE goal_id = ? AND date >= ? AND date <= ? ORDER BY date DESC, id DESC')
   res.json({
     goals: goals.map((g) => {
       if (g.input_type === 'both') {
         const days = sessionDays.all(g.id, start, end) as Array<{ date: string; value: number; amount: number }>
+        const rows = sessionRows.all(g.id, start, end) as Array<{ id: number; date: string; amount: number; times: number; note: string | null; choices: string | null }>
+        const sessions = rows.map((s) => ({ id: s.id, date: s.date, amount: s.amount, times: s.times, note: s.note, choices: (s.choices ? JSON.parse(s.choices) : {}) as Record<string, string> }))
+        // For each choice, how often each option was used (a session done three times counts three times), most used first
+        const tally: Record<string, Record<string, number>> = {}
+        for (const s of sessions) {
+          for (const [label, option] of Object.entries(s.choices)) {
+            tally[label] = tally[label] ?? {}
+            tally[label][option] = (tally[label][option] ?? 0) + s.times
+          }
+        }
+        const choice_counts = Object.entries(tally).map(([label, counts]) => ({
+          label,
+          options: Object.entries(counts).map(([option, count]) => ({ option, count })).sort((a, b) => b.count - a.count || a.option.localeCompare(b.option)),
+        }))
         return {
           id: g.id, period: g.period, label: g.label, unit: g.unit, input_type: g.input_type, target: g.target, direction: g.direction,
           amount_target: g.amount_target, amount_unit: g.amount_unit,
@@ -156,9 +186,11 @@ router.get('/history', (req: Request, res: Response) => {
           days_logged: days.length,
           points: days.map((d) => ({ date: d.date, value: d.value })),
           amount_points: days.map((d) => ({ date: d.date, value: Math.round(d.amount * 1000) / 1000 })),
+          sessions,
+          choice_counts,
         }
       }
-      const p = points.all(g.id, start, end) as Array<{ date: string; value: number }>
+      const p = goalDays(g.id, g.source, start, end).filter((d) => d.value !== 0).map(({ date, value }) => ({ date, value }))
       return {
         id: g.id, period: g.period, label: g.label, unit: g.unit, input_type: g.input_type, target: g.target, direction: g.direction,
         total: p.reduce((n, x) => n + x.value, 0),
@@ -201,14 +233,23 @@ router.post('/', (req: Request, res: Response) => {
   }
   const { error, fields } = validate(body, false)
   if (error) { res.status(400).json({ error }); return }
+  if (fields.source && body.input_type !== 'value') {
+    res.status(400).json({ error: 'Only amount goals can be fed by a data source' })
+    return
+  }
   if (body.input_type === 'both') {
     if (!('amount_target' in body)) { res.status(400).json({ error: 'A count and amount goal needs an amount_target' }); return }
     if (!Number.isInteger(fields.target)) { res.status(400).json({ error: 'The number of sessions must be a whole number' }); return }
     if (fields.direction === 'below') { res.status(400).json({ error: 'A count and amount goal is something to reach, not a limit' }); return }
     if (body.fed_by_id) { res.status(400).json({ error: 'A count and amount goal cannot be filled in by another goal' }); return }
-  } else if ('amount_target' in body || 'amount_unit' in body) {
-    res.status(400).json({ error: 'amount_target and amount_unit are only for count and amount goals' })
+  } else if ('amount_target' in body || 'amount_unit' in body || (body.extras !== undefined && body.extras !== null)) {
+    res.status(400).json({ error: 'amount_target, amount_unit and extras are only for count and amount goals' })
     return
+  }
+  if (body.extras !== undefined) {
+    const cleaned = cleanExtras(body.extras)
+    if ('error' in cleaned) { res.status(400).json({ error: cleaned.error }); return }
+    fields.extras = JSON.stringify(cleaned.extras)
   }
   const reminderError = checkReminderDays(body.period as string, fields.remind_days)
   if (reminderError) { res.status(400).json({ error: reminderError }); return }
@@ -249,6 +290,14 @@ router.put('/:id', (req: Request, res: Response) => {
     if (reminderError) { res.status(400).json({ error: reminderError }); return }
     if (days && !time) { res.status(400).json({ error: 'remind_days needs a remind_time' }); return }
   }
+  if (fields.source && existing.input_type !== 'value') {
+    res.status(400).json({ error: 'Only amount goals can be fed by a data source' })
+    return
+  }
+  if (existing.source && fields.input_type && fields.input_type !== 'value' && fields.source !== null) {
+    res.status(400).json({ error: 'Stop using the data source before changing how this goal is logged' })
+    return
+  }
   if (existing.input_type === 'both' || fields.input_type === 'both') {
     if ('input_type' in fields && fields.input_type !== existing.input_type) {
       res.status(400).json({ error: 'A count and amount goal cannot change how it is logged. Add a new goal instead.' })
@@ -257,9 +306,14 @@ router.put('/:id', (req: Request, res: Response) => {
     if ('target' in fields && !Number.isInteger(fields.target)) { res.status(400).json({ error: 'The number of sessions must be a whole number' }); return }
     if (fields.direction === 'below') { res.status(400).json({ error: 'A count and amount goal is something to reach, not a limit' }); return }
     if (body.fed_by_id) { res.status(400).json({ error: 'A count and amount goal cannot be filled in by another goal' }); return }
-  } else if ('amount_target' in fields || 'amount_unit' in fields) {
-    res.status(400).json({ error: 'amount_target and amount_unit are only for count and amount goals' })
+  } else if ('amount_target' in fields || 'amount_unit' in fields || (body.extras !== undefined && body.extras !== null)) {
+    res.status(400).json({ error: 'amount_target, amount_unit and extras are only for count and amount goals' })
     return
+  }
+  if (body.extras !== undefined) {
+    const cleaned = cleanExtras(body.extras)
+    if ('error' in cleaned) { res.status(400).json({ error: cleaned.error }); return }
+    fields.extras = JSON.stringify(cleaned.extras)
   }
   // Counter, yes/no and amount goals can swap between each other. Quit, mood and body weight goals keep their type.
   if ('input_type' in fields && fields.input_type !== existing.input_type
@@ -328,7 +382,7 @@ router.post('/:id/log', (req: Request, res: Response) => {
   res.json({ goal_id: id, date, value })
 })
 
-// POST /api/custom-goals/:id/sessions  — body: { date?, amount }. Adds one session with its own amount.
+// POST /api/custom-goals/:id/sessions  — body: { date?, amount?, times?, note?, choices? }. Adds one session with its own amount.
 router.post('/:id/sessions', (req: Request, res: Response) => {
   const db = getDb()
   const id = parseId(req)
@@ -338,9 +392,30 @@ router.post('/:id/sessions', (req: Request, res: Response) => {
   const body = (req.body ?? {}) as Record<string, unknown>
   const amount = body.amount === undefined ? 0 : body.amount
   if (!isNum(amount) || amount < 0 || amount > 1_000_000) { res.status(400).json({ error: 'amount must be a number, 0 or more' }); return }
+  const times = body.times === undefined ? 1 : body.times
+  if (!(typeof times === 'number' && Number.isInteger(times) && times >= 1 && times <= 100)) { res.status(400).json({ error: 'times must be a whole number from 1 to 100' }); return }
+  const extras = parseExtras((db.prepare('SELECT extras FROM custom_goals WHERE id = ?').get(id) as { extras: string | null }).extras)
+  let note: string | null = null
+  if (body.note !== undefined && body.note !== null && body.note !== '') {
+    if (!extras.note) { res.status(400).json({ error: 'This goal does not take notes' }); return }
+    if (typeof body.note !== 'string' || body.note.length > 500) { res.status(400).json({ error: 'note must be text, up to 500 characters' }); return }
+    note = body.note.trim() || null
+  }
+  const chosen: Record<string, string> = {}
+  if (body.choices !== undefined && body.choices !== null) {
+    if (typeof body.choices !== 'object' || Array.isArray(body.choices)) { res.status(400).json({ error: 'choices must be an object' }); return }
+    for (const [label, value] of Object.entries(body.choices as Record<string, unknown>)) {
+      if (value === null || value === '') continue
+      const choice = extras.choices.find((c) => c.label === label)
+      if (!choice) { res.status(400).json({ error: `This goal has no choice called ${label}` }); return }
+      if (typeof value !== 'string' || !choice.options.includes(value)) { res.status(400).json({ error: `${value} is not one of the options for ${label}` }); return }
+      chosen[label] = value
+    }
+  }
   const date = isoLocal(parseDate(body.date))
-  const added = db.prepare('INSERT INTO custom_goal_sessions (goal_id, date, amount) VALUES (?, ?, ?)').run(id, date, Math.round(amount * 1000) / 1000)
-  res.status(201).json({ id: Number(added.lastInsertRowid), goal_id: id, date, amount })
+  const added = db.prepare('INSERT INTO custom_goal_sessions (goal_id, date, amount, times, note, choices) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(id, date, Math.round(amount * 1000) / 1000, times, note, Object.keys(chosen).length ? JSON.stringify(chosen) : null)
+  res.status(201).json({ id: Number(added.lastInsertRowid), goal_id: id, date, amount, times, note, choices: chosen })
 })
 // DELETE /api/custom-goals/:id/sessions/latest?date=YYYY-MM-DD  — removes the most recent session of that day
 router.delete('/:id/sessions/latest', (req: Request, res: Response) => {
@@ -353,6 +428,16 @@ router.delete('/:id/sessions/latest', (req: Request, res: Response) => {
   if (!last) { res.status(404).json({ error: 'No session to remove for that day' }); return }
   db.prepare('DELETE FROM custom_goal_sessions WHERE id = ?').run(last.id)
   res.json({ deleted: true, id: last.id })
+})
+// DELETE /api/custom-goals/:id/sessions/:sessionId  — removes one session
+router.delete('/:id/sessions/:sessionId', (req: Request, res: Response) => {
+  const db = getDb()
+  const id = parseId(req)
+  const sessionId = Number(req.params.sessionId)
+  const found = id && Number.isInteger(sessionId) ? db.prepare('SELECT id FROM custom_goal_sessions WHERE id = ? AND goal_id = ?').get(sessionId, id) : undefined
+  if (!found) { res.status(404).json({ error: 'Session not found' }); return }
+  db.prepare('DELETE FROM custom_goal_sessions WHERE id = ?').run(sessionId)
+  res.json({ deleted: true, id: sessionId })
 })
 // POST /api/custom-goals/:id/reset  — a quit goal starts again today (or on body.date). The longest run is kept.
 router.post('/:id/reset', (req: Request, res: Response) => {

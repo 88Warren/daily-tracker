@@ -3,10 +3,10 @@ import { format } from 'date-fns'
 import { Card } from './Card'
 import { ProgressRing, RING_SIZE, RING_STROKE } from './ProgressRing'
 import type { CardItem } from './CardGrid'
-import { addGoalSession, getCustomGoals, logCustomGoal, removeLatestGoalSession, resetQuitGoal } from '../api/customGoals'
+import { addGoalSession, getCustomGoals, logCustomGoal, removeGoalSession, resetQuitGoal } from '../api/customGoals'
 import { logMetric } from '../api/metrics'
 import { btnGold, btnGoldOutline, cardTitle } from '../styles/buttons'
-import type { CustomGoal, GoalDirection, GoalDisplay } from '../types'
+import type { CustomGoal, GoalDirection, GoalDisplay, GoalSession } from '../types'
 import { useWeightEntry } from './WeightInput'
 import { formatWeight, formatWeightDiff } from '../utils/units'
 
@@ -38,21 +38,21 @@ export function useCustomGoals() {
   }
 
   /** Count and amount goals: one session with its own amount */
-  async function addSession(id: number, amount: number) {
+  async function addSession(id: number, details: { amount: number; times?: number; note?: string; choices?: Record<string, string> }) {
     if (pending.has(id)) return
     setPending((s) => new Set(s).add(id))
     try {
-      await addGoalSession(id, { date, amount })
+      await addGoalSession(id, { date, ...details })
       await load()
     } finally {
       setPending((s) => { const n = new Set(s); n.delete(id); return n })
     }
   }
-  async function undoSession(id: number) {
+  async function removeSession(id: number, sessionId: number) {
     if (pending.has(id)) return
     setPending((s) => new Set(s).add(id))
     try {
-      await removeLatestGoalSession(id, date)
+      await removeGoalSession(id, sessionId)
       await load()
     } finally {
       setPending((s) => { const n = new Set(s); n.delete(id); return n })
@@ -66,7 +66,7 @@ export function useCustomGoals() {
     await logMetric({ date, weight_kg: kg })
     await load()
   }
-  return { goals, pending, log, addSession, undoSession, reset, logWeight }
+  return { goals, pending, log, addSession, removeSession, reset, logWeight }
 }
 
 // ── Visual (ring / bar / number) ──────────────────────────────────────────────
@@ -237,35 +237,89 @@ function Bar({ value, target, unit }: { value: number; target: number; unit: str
   )
 }
 
-/** Add a session with the amount it took this time, or take the latest one of today away. */
-function SessionControls({ goal, pending, onAdd, onUndo }: {
+/** Today's sessions in one line each: the amount, the times, the choices and the note */
+function sessionLine(s: GoalSession, goal: CustomGoal): string {
+  const unit = goal.amount_unit ? ` ${goal.amount_unit}` : ''
+  const parts = [`${round1(s.amount)}${unit}`]
+  if (s.times > 1) parts.push(`${s.times} times`)
+  parts.push(...Object.values(s.choices))
+  if (s.note) parts.push(`"${s.note}"`)
+  return parts.join(' · ')
+}
+
+/** Add a session with the amount it took this time and any details the goal asks for. Today's sessions are listed to remove. */
+function SessionControls({ goal, pending, onAdd, onRemove }: {
   goal: CustomGoal
   pending: boolean
-  onAdd: (amount: number) => void
-  onUndo: () => void
+  onAdd: (details: { amount: number; times?: number; note?: string; choices?: Record<string, string> }) => void
+  onRemove: (sessionId: number) => void
 }) {
   const [input, setInput] = useState('')
+  const [times, setTimes] = useState('1')
+  const [note, setNote] = useState('')
+  const [chosen, setChosen] = useState<Record<string, string>>({})
+  const extras = goal.extras ?? { note: false, choices: [] }
   const n = input.trim() === '' ? 0 : parseFloat(input)
-  const valid = !isNaN(n) && n >= 0
+  const t = times.trim() === '' ? 1 : Number(times)
+  const valid = !isNaN(n) && n >= 0 && Number.isInteger(t) && t >= 1 && t <= 100
   const unit = goal.amount_unit ?? ''
-  const submit = () => { if (valid && !pending) { onAdd(n); setInput('') } }
+  function submit() {
+    if (!valid || pending) return
+    onAdd({
+      amount: n,
+      ...(t > 1 ? { times: t } : {}),
+      ...(note.trim() ? { note: note.trim() } : {}),
+      ...(Object.keys(chosen).length ? { choices: chosen } : {}),
+    })
+    setInput(''); setTimes('1'); setNote(''); setChosen({})
+  }
+  const field = { ...inputStyle, minWidth: 0 }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <input
-        type="number" min={0} inputMode="decimal" value={input} disabled={pending}
-        onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()}
-        placeholder={unit ? `This time, ${unit}` : 'This time'} aria-label={unit ? `Amount this time, ${unit}` : 'Amount this time'}
-        style={inputStyle}
-        onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }}
-        onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }}
-      />
+      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 8 }}>
+        <input
+          type="number" min={0} inputMode="decimal" value={input} disabled={pending}
+          onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()}
+          placeholder={unit ? `This time, ${unit}` : 'This time'} aria-label={unit ? `Amount this time, ${unit}` : 'Amount this time'}
+          style={field}
+          onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }}
+          onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }}
+        />
+        <input
+          type="number" min={1} max={100} step={1} inputMode="numeric" value={times} disabled={pending}
+          onChange={(e) => setTimes(e.target.value)} aria-label="How many times (rounds)" title="How many times (rounds)"
+          style={field}
+        />
+      </div>
+      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>The small box is how many times: 3 rounds counts as 3 sessions. Put the total amount in the first box.</span>
+      {extras.choices.map((c) => (
+        <select
+          key={c.label} value={chosen[c.label] ?? ''} disabled={pending} aria-label={c.label}
+          onChange={(e) => setChosen((cur) => { const next = { ...cur }; if (e.target.value) next[c.label] = e.target.value; else delete next[c.label]; return next })}
+          style={field}
+        >
+          <option value="">{c.label}</option>
+          {c.options.map((o) => <option key={o} value={o}>{o}</option>)}
+        </select>
+      ))}
+      {extras.note && (
+        <input type="text" value={note} maxLength={500} disabled={pending} placeholder="Note" aria-label="Note" onChange={(e) => setNote(e.target.value)} style={field} />
+      )}
       <button onClick={submit} disabled={pending || !valid} style={{ ...btnGold, opacity: valid && !pending ? 1 : 0.5, cursor: valid && !pending ? 'pointer' : 'not-allowed' }}>
         Add session
       </button>
-      {goal.today_value > 0 && (
-        <button onClick={onUndo} disabled={pending} style={{ ...btnGoldOutline, cursor: pending ? 'not-allowed' : 'pointer' }}>
-          Undo last session
-        </button>
+      {(goal.today_sessions ?? []).length > 0 && (
+        <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {(goal.today_sessions ?? []).map((s) => (
+            <li key={s.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
+              <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{sessionLine(s, goal)}</span>
+              <button
+                onClick={() => onRemove(s.id)} disabled={pending} aria-label={`Remove session: ${sessionLine(s, goal)}`}
+                style={{ background: 'none', border: 0, color: 'var(--color-text-muted)', cursor: pending ? 'not-allowed' : 'pointer', fontSize: 'var(--text-base)', padding: '0 4px' }}
+              >×</button>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   )
@@ -300,8 +354,10 @@ export type CustomGoalsState = ReturnType<typeof useCustomGoals>
 
 const customId = (g: CustomGoal) => `custom:${g.id}`
 
-function loggableCard(g: CustomGoal, c: CustomGoalsState, value: number, target: number, subtitle?: string): CardItem {
+function loggableCard(g: CustomGoal, c: CustomGoalsState, value: number, target: number, baseSubtitle?: string): CardItem {
   const isPending = c.pending.has(g.id)
+  // A goal the watch fills in: say so, and when today's number came from the watch there is nothing to type
+  const subtitle = g.source_label ? [baseSubtitle, g.source_today ? `from ${g.source_label}` : `${g.source_label}, not synced today`].filter(Boolean).join(', ') : baseSubtitle
   if (g.input_type === 'both') {
     return {
       id: customId(g),
@@ -310,7 +366,7 @@ function loggableCard(g: CustomGoal, c: CustomGoalsState, value: number, target:
           title={g.label} subtitle={subtitle} pending={isPending}
           count={g.current} countTarget={g.target} countUnit={g.unit}
           amount={g.amount_current ?? 0} amountTarget={g.amount_target ?? 0} amountUnit={g.amount_unit ?? ''}
-          controls={<SessionControls goal={g} pending={isPending} onAdd={(a) => c.addSession(g.id, a)} onUndo={() => c.undoSession(g.id)} />}
+          controls={<SessionControls goal={g} pending={isPending} onAdd={(d) => c.addSession(g.id, d)} onRemove={(sid) => c.removeSession(g.id, sid)} />}
         />
       ),
     }
@@ -327,7 +383,7 @@ function loggableCard(g: CustomGoal, c: CustomGoalsState, value: number, target:
         unit={g.unit}
         direction={g.direction}
         pending={isPending}
-        controls={<GoalControls goal={g} pending={isPending} onLog={(p) => c.log(g.id, p)} />}
+        controls={g.source_today ? undefined : <GoalControls goal={g} pending={isPending} onLog={(p) => c.log(g.id, p)} />}
       />
     ),
   }

@@ -18,6 +18,8 @@ export interface GoalTemplate {
   /** Count and amount goals (input_type 'both'): the amount to reach and its unit. target is then the number of sessions. */
   amount_target?: number
   amount_unit?: string
+  /** An amount goal the watch can fill in: used when that source is available on the account */
+  source?: string
 }
 
 export interface TemplateCategory {
@@ -81,7 +83,7 @@ export const TEMPLATE_CATEGORIES: TemplateCategory[] = [
     goals: [
       t('Wake up early', 'day', 'toggle', 1, ''),
       t('Go to bed early', 'day', 'toggle', 1, ''),
-      t('Sleep', 'day', 'value', 8, 'hours'),
+      { ...t('Sleep', 'day', 'value', 8, 'hours'), source: 'garmin_sleep' },
       t('Eat breakfast', 'day', 'toggle', 1, ''),
       built('Drink water', 'water'),
       t('Eat fruit and veg', 'day', 'counter', 5, 'portions'),
@@ -89,7 +91,7 @@ export const TEMPLATE_CATEGORIES: TemplateCategory[] = [
       built('Calorie intake', 'calories'),
       built('Protein', 'protein'),
       t('Calories burnt', 'day', 'value', 500, 'kcal'),
-      t('Steps', 'day', 'value', 10000, 'steps'),
+      { ...t('Steps', 'day', 'value', 10000, 'steps'), source: 'garmin_steps' },
       built('Walk', 'walk'),
       t('Move distance', 'day', 'value', 3, 'miles'),
       t('Climb flights', 'day', 'counter', 10, 'flights'),

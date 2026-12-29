@@ -118,7 +118,7 @@ app.use('/api/notifications', notificationsRouter)
 app.use('/api/review',      reviewRouter)
 app.use('/api/garmin',      ownerOnly, garminRouter)
 app.use('/api/wellness',    wellnessRouter)
-app.use('/api/apple-health', ownerOnly, appleHealthRouter)
+app.use('/api/apple-health', appleHealthRouter)
 
 // ── SPA fallback (production) ─────────────────────────────────────────────────
 if (IS_PROD) {

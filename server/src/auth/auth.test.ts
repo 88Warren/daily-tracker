@@ -269,3 +269,55 @@ describe('local test sign-in', () => {
     process.env.NODE_ENV = was
   })
 })
+describe('Apple Health for every account', () => {
+  const run = (id: string, date: string) => ({
+    id, name: 'Running', start: `${date} 07:00:00 +0000`, end: `${date} 07:30:00 +0000`, duration: 1800, distance: { qty: 5, units: 'km' },
+  })
+  const ingest = (token: string, workouts: unknown[]) =>
+    request(app).post('/api/apple-health/ingest').set('Authorization', `Bearer ${token}`).send({ data: { workouts } })
+
+  it('lets a new account make its own token and saves what arrives in its own tracker, not the owner\'s', async () => {
+    const owner = (await signIn('login', { sub: 'sub-owner', email: OWNER, emailVerified: true, name: 'Owner' })).agent
+    process.env.ALLOW_OPEN_REGISTRATION = 'true'
+    const user = (await signIn('register', { sub: 'sub-ah', email: 'ah@example.com', emailVerified: true, name: 'AH' })).agent
+    process.env.ALLOW_OPEN_REGISTRATION = ''
+
+    expect((await user.get('/api/apple-health')).body.connected).toBe(false)
+    const made = await user.post('/api/apple-health/token')
+    expect(made.status).toBe(201)
+    const userToken = made.body.token as string
+    const ownerToken = (await owner.post('/api/apple-health/token')).body.token as string
+    expect(userToken).not.toBe(ownerToken)
+
+    // the phone sends no cookie: the token alone says whose runs these are
+    const sent = await ingest(userToken, [run('AH-USER-1', '2039-04-02')])
+    expect(sent.status).toBe(200)
+    expect(sent.body).toMatchObject({ found: 1, added: 1 })
+    const userRuns = await user.get('/api/activities?date=2039-04-02')
+    expect(userRuns.body.entries).toHaveLength(1)
+    expect((await owner.get('/api/activities?date=2039-04-02')).body.entries).toHaveLength(0)
+    expect((await user.get('/api/apple-health')).body).toMatchObject({ connected: true, last_status: 'ok' })
+
+    // and the owner's token still goes to the owner
+    expect((await ingest(ownerToken, [run('AH-OWNER-1', '2039-04-03')])).body.added).toBe(1)
+    expect((await owner.get('/api/activities?date=2039-04-03')).body.entries).toHaveLength(1)
+    expect((await user.get('/api/activities?date=2039-04-03')).body.entries).toHaveLength(0)
+
+    // a request with no workouts is reported on the account whose token it used
+    expect((await ingest(userToken, [])).status).toBe(200)
+    expect((await request(app).post('/api/apple-health/ingest').set('Authorization', `Bearer ${userToken}`).send({ data: { metrics: [] } })).status).toBe(400)
+    expect((await user.get('/api/apple-health')).body.last_status).toBe('error')
+    expect((await owner.get('/api/apple-health')).body.last_status).toBe('ok')
+  })
+
+  it('refuses a token no account has, and one that was replaced', async () => {
+    process.env.ALLOW_OPEN_REGISTRATION = 'true'
+    const user = (await signIn('register', { sub: 'sub-ah2', email: 'ah2@example.com', emailVerified: true, name: 'AH2' })).agent
+    process.env.ALLOW_OPEN_REGISTRATION = ''
+    const first = (await user.post('/api/apple-health/token')).body.token as string
+    await user.post('/api/apple-health/token')
+    expect((await ingest(first, [run('AH-OLD', '2039-05-01')])).status).toBe(401)
+    expect((await ingest('ahk_nope', [])).status).toBe(401)
+    expect((await request(app).post('/api/apple-health/ingest').send({})).status).toBe(401)
+  })
+})
