@@ -15,6 +15,9 @@ export interface GoalTemplate {
   builtin?: string
   /** Set for a run or walk goal with distance and/or session targets: opens the fitness goal form (key of FITNESS_SUGGESTIONS). */
   fitness?: 'run' | 'walk' | 'both'
+  /** Count and amount goals (input_type 'both'): the amount to reach and its unit. target is then the number of sessions. */
+  amount_target?: number
+  amount_unit?: string
 }
 
 export interface TemplateCategory {
@@ -26,10 +29,24 @@ export interface TemplateCategory {
 
 const t = (label: string, period: GoalPeriod, input_type: GoalInputType, target: number, unit: string, step = 1): GoalTemplate =>
   ({ label, period, input_type, target, unit, step })
+/**
+ * Which ways of logging a suggestion offers. Body weight and mood suggestions only make sense one way, and the quit
+ * option is only for quit and reduce goals, so every other goal is just count, amount, count and amount or yes/no.
+ */
+export function typesFor(t: GoalTemplate | undefined): GoalInputType[] {
+  if (t?.input_type === 'weight') return ['weight']
+  if (t?.input_type === 'mood') return ['mood']
+  if (t?.input_type === 'quit' || t?.direction === 'below') return ['counter', 'value', 'toggle', 'quit']
+  return ['counter', 'value', 'both', 'toggle']
+}
+
 /** Something the app already tracks with its own cards. The numbers here are only for display; the real ones come from the server. */
 const built = (label: string, builtin: string): GoalTemplate => ({ label, period: 'day', input_type: 'counter', target: 1, unit: '', step: 1, builtin })
 /** A run or walk goal with distance and/or session targets over their own timescales */
 const fit = (label: string, fitness: 'run' | 'walk' | 'both'): GoalTemplate => ({ label, period: 'week', input_type: 'counter', target: 1, unit: '', step: 1, fitness })
+/** A goal counted in sessions with an amount that differs each time, such as yoga: 3 sessions and 90 minutes a week */
+const both = (label: string, period: GoalPeriod, sessions: number, sessionUnit: string, amount: number, amountUnit: string): GoalTemplate =>
+  ({ label, period, input_type: 'both', target: sessions, unit: sessionUnit, step: 1, amount_target: amount, amount_unit: amountUnit })
 /** A limit to stay under */
 const less = (label: string, period: GoalPeriod, input_type: GoalInputType, target: number, unit: string, step = 1): GoalTemplate =>
   ({ label, period, input_type, target, unit, step, direction: 'below' })
@@ -41,8 +58,8 @@ export const TEMPLATE_CATEGORIES: TemplateCategory[] = [
     name: 'Fitness',
     colour: '#F2C879',
     goals: [
-      t('Work out', 'week', 'counter', 3, 'sessions'),
-      t('Cardio', 'week', 'counter', 3, 'sessions'),
+      both('Work out', 'week', 3, 'sessions', 120, 'minutes'),
+      both('Cardio', 'week', 3, 'sessions', 90, 'minutes'),
       built('Lift weights', 'weights'),
       built('Press-ups', 'pressups'),
       t('Exercise', 'day', 'value', 30, 'minutes'),
@@ -50,12 +67,12 @@ export const TEMPLATE_CATEGORIES: TemplateCategory[] = [
       fit('Walk', 'walk'),
       fit('Run or walk', 'both'),
       t('Cycle', 'week', 'value', 20, 'miles'),
-      t('Swim', 'week', 'counter', 1, 'swims'),
+      both('Swim', 'week', 1, 'swims', 30, 'minutes'),
       t('Stretch', 'day', 'toggle', 1, ''),
-      t('Yoga', 'week', 'counter', 2, 'sessions'),
-      t('Pilates', 'week', 'counter', 2, 'sessions'),
-      t('Dance', 'week', 'counter', 1, 'sessions'),
-      t('Play sport', 'week', 'counter', 1, 'games'),
+      both('Yoga', 'week', 2, 'sessions', 60, 'minutes'),
+      both('Pilates', 'week', 2, 'sessions', 60, 'minutes'),
+      both('Dance', 'week', 1, 'sessions', 45, 'minutes'),
+      both('Play sport', 'week', 1, 'games', 60, 'minutes'),
     ],
   },
   {

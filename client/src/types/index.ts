@@ -326,8 +326,11 @@ export interface BooksResponse {
 // ── Custom goals ──────────────────────────────────────────────────────────────
 
 export type GoalPeriod = 'day' | 'week' | 'month' | 'year'
-/** counter, toggle and value add up amounts. quit counts days since stopping, mood is 1 to 5, weight follows body weight. */
-export type GoalInputType = 'counter' | 'toggle' | 'value' | 'quit' | 'mood' | 'weight'
+/**
+ * counter, toggle and value add up amounts. quit counts days since stopping, mood is 1 to 5, weight follows body weight.
+ * both counts sessions and adds up an amount, each session with its own amount (yoga: 3 sessions and 90 minutes).
+ */
+export type GoalInputType = 'counter' | 'toggle' | 'value' | 'quit' | 'mood' | 'weight' | 'both'
 export type GoalDisplay = 'ring' | 'bar' | 'number'
 export type GoalDirection = 'above' | 'below'
 
@@ -364,11 +367,19 @@ export interface CustomGoal {
   /** Reminder time (18:30) and days: weekdays 0 to 6 for daily and weekly goals, a day of the month for the rest. */
   remind_time?: string | null
   remind_days?: string | null
+  /** Count and amount goals: target is the number of sessions, so these are the amount to reach and what has been added up. */
+  amount_target?: number | null
+  amount_unit?: string
+  amount_current?: number
+  today_amount?: number
   /** Day goals only. */
   week_total?: number
   week_target?: number
+  week_amount?: number
+  week_amount_target?: number
   /** Year goals only. */
   month_total?: number
+  month_amount?: number
   fed_by_label?: string | null
 }
 
@@ -391,6 +402,8 @@ export interface CustomGoalInput {
   q2?: number | null
   q3?: number | null
   q4?: number | null
+  amount_target?: number
+  amount_unit?: string
 }
 
 export interface CustomGoalsResponse {

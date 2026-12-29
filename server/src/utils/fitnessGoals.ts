@@ -77,7 +77,7 @@ export function fitnessGoalWithProgress(goal: FitnessGoalRow, date: Date) {
 // ── History and year in review ────────────────────────────────────────────────
 
 /** Where each day, week, month or year that overlaps start to end begins. */
-function periodStarts(period: FitnessPeriod, start: string, end: string): Date[] {
+export function periodStarts(period: FitnessPeriod, start: string, end: string): Date[] {
   const out: Date[] = []
   const last = parseDate(end)
   const first = parseDate(start)

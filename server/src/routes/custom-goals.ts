@@ -55,7 +55,7 @@ function validate(body: Record<string, unknown>, partial: boolean): { error?: st
     fields.step = body.step
   }
   if ('input_type' in body) {
-    if (!INPUTS.includes(body.input_type as string)) return fail('input_type must be counter, toggle or value')
+    if (!INPUTS.includes(body.input_type as string)) return fail('input_type must be counter, toggle, value, quit, mood, weight or both')
     fields.input_type = body.input_type as string
   }
   if ('direction' in body) {
@@ -67,6 +67,14 @@ function validate(body: Record<string, unknown>, partial: boolean): { error?: st
     fields.display = body.display as string
   }
   if ('rollup' in body) fields.rollup = body.rollup ? 1 : 0
+  if ('amount_target' in body) {
+    if (!isNum(body.amount_target) || body.amount_target <= 0) return fail('amount_target must be a number above 0')
+    fields.amount_target = body.amount_target
+  }
+  if ('amount_unit' in body) {
+    if (typeof body.amount_unit !== 'string' || body.amount_unit.length > 20) return fail('amount_unit must be text (max 20 characters)')
+    fields.amount_unit = body.amount_unit.trim()
+  }
   if ('quit_since' in body) {
     if (typeof body.quit_since !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.quit_since)) return fail('quit_since must be a date like 2026-01-31')
     fields.quit_since = body.quit_since
@@ -134,8 +142,22 @@ router.get('/history', (req: Request, res: Response) => {
   const db = getDb()
   const goals = db.prepare("SELECT * FROM custom_goals WHERE period IN ('day','week','month') AND input_type NOT IN ('quit','weight') AND fed_by_id IS NULL ORDER BY sort_order, id").all() as GoalRow[]
   const points = db.prepare('SELECT date, value FROM custom_goal_logs WHERE goal_id = ? AND date >= ? AND date <= ? AND value <> 0 ORDER BY date')
+  // Count and amount goals: sessions a day, and the amount added up a day
+  const sessionDays = db.prepare('SELECT date, COUNT(*) AS value, SUM(amount) AS amount FROM custom_goal_sessions WHERE goal_id = ? AND date >= ? AND date <= ? GROUP BY date ORDER BY date')
   res.json({
     goals: goals.map((g) => {
+      if (g.input_type === 'both') {
+        const days = sessionDays.all(g.id, start, end) as Array<{ date: string; value: number; amount: number }>
+        return {
+          id: g.id, period: g.period, label: g.label, unit: g.unit, input_type: g.input_type, target: g.target, direction: g.direction,
+          amount_target: g.amount_target, amount_unit: g.amount_unit,
+          total: days.reduce((n, x) => n + x.value, 0),
+          amount_total: Math.round(days.reduce((n, x) => n + x.amount, 0) * 1000) / 1000,
+          days_logged: days.length,
+          points: days.map((d) => ({ date: d.date, value: d.value })),
+          amount_points: days.map((d) => ({ date: d.date, value: Math.round(d.amount * 1000) / 1000 })),
+        }
+      }
       const p = points.all(g.id, start, end) as Array<{ date: string; value: number }>
       return {
         id: g.id, period: g.period, label: g.label, unit: g.unit, input_type: g.input_type, target: g.target, direction: g.direction,
@@ -179,6 +201,15 @@ router.post('/', (req: Request, res: Response) => {
   }
   const { error, fields } = validate(body, false)
   if (error) { res.status(400).json({ error }); return }
+  if (body.input_type === 'both') {
+    if (!('amount_target' in body)) { res.status(400).json({ error: 'A count and amount goal needs an amount_target' }); return }
+    if (!Number.isInteger(fields.target)) { res.status(400).json({ error: 'The number of sessions must be a whole number' }); return }
+    if (fields.direction === 'below') { res.status(400).json({ error: 'A count and amount goal is something to reach, not a limit' }); return }
+    if (body.fed_by_id) { res.status(400).json({ error: 'A count and amount goal cannot be filled in by another goal' }); return }
+  } else if ('amount_target' in body || 'amount_unit' in body) {
+    res.status(400).json({ error: 'amount_target and amount_unit are only for count and amount goals' })
+    return
+  }
   const reminderError = checkReminderDays(body.period as string, fields.remind_days)
   if (reminderError) { res.status(400).json({ error: reminderError }); return }
   if (fields.remind_days && !fields.remind_time) { res.status(400).json({ error: 'remind_days needs a remind_time' }); return }
@@ -217,6 +248,18 @@ router.put('/:id', (req: Request, res: Response) => {
     const reminderError = checkReminderDays(existing.period, days)
     if (reminderError) { res.status(400).json({ error: reminderError }); return }
     if (days && !time) { res.status(400).json({ error: 'remind_days needs a remind_time' }); return }
+  }
+  if (existing.input_type === 'both' || fields.input_type === 'both') {
+    if ('input_type' in fields && fields.input_type !== existing.input_type) {
+      res.status(400).json({ error: 'A count and amount goal cannot change how it is logged. Add a new goal instead.' })
+      return
+    }
+    if ('target' in fields && !Number.isInteger(fields.target)) { res.status(400).json({ error: 'The number of sessions must be a whole number' }); return }
+    if (fields.direction === 'below') { res.status(400).json({ error: 'A count and amount goal is something to reach, not a limit' }); return }
+    if (body.fed_by_id) { res.status(400).json({ error: 'A count and amount goal cannot be filled in by another goal' }); return }
+  } else if ('amount_target' in fields || 'amount_unit' in fields) {
+    res.status(400).json({ error: 'amount_target and amount_unit are only for count and amount goals' })
+    return
   }
   // Counter, yes/no and amount goals can swap between each other. Quit, mood and body weight goals keep their type.
   if ('input_type' in fields && fields.input_type !== existing.input_type
@@ -259,6 +302,10 @@ router.post('/:id/log', (req: Request, res: Response) => {
     res.status(400).json({ error: goal.input_type === 'quit' ? 'Use reset to start a quit goal again' : 'Log body weight with the body metrics' })
     return
   }
+  if (goal.input_type === 'both') {
+    res.status(400).json({ error: 'Add a session to a count and amount goal' })
+    return
+  }
   const date = isoLocal(parseDate(body.date))
   const existing = db.prepare('SELECT value FROM custom_goal_logs WHERE goal_id = ? AND date = ?').get(id, date) as { value: number } | undefined
 
@@ -281,6 +328,32 @@ router.post('/:id/log', (req: Request, res: Response) => {
   res.json({ goal_id: id, date, value })
 })
 
+// POST /api/custom-goals/:id/sessions  — body: { date?, amount }. Adds one session with its own amount.
+router.post('/:id/sessions', (req: Request, res: Response) => {
+  const db = getDb()
+  const id = parseId(req)
+  const goal = id ? (db.prepare('SELECT * FROM custom_goals WHERE id = ?').get(id) as GoalRow | undefined) : undefined
+  if (!id || !goal) { res.status(404).json({ error: 'Goal not found' }); return }
+  if (goal.input_type !== 'both') { res.status(400).json({ error: 'Only count and amount goals have sessions' }); return }
+  const body = (req.body ?? {}) as Record<string, unknown>
+  const amount = body.amount === undefined ? 0 : body.amount
+  if (!isNum(amount) || amount < 0 || amount > 1_000_000) { res.status(400).json({ error: 'amount must be a number, 0 or more' }); return }
+  const date = isoLocal(parseDate(body.date))
+  const added = db.prepare('INSERT INTO custom_goal_sessions (goal_id, date, amount) VALUES (?, ?, ?)').run(id, date, Math.round(amount * 1000) / 1000)
+  res.status(201).json({ id: Number(added.lastInsertRowid), goal_id: id, date, amount })
+})
+// DELETE /api/custom-goals/:id/sessions/latest?date=YYYY-MM-DD  — removes the most recent session of that day
+router.delete('/:id/sessions/latest', (req: Request, res: Response) => {
+  const db = getDb()
+  const id = parseId(req)
+  const goal = id ? (db.prepare('SELECT id, input_type FROM custom_goals WHERE id = ?').get(id) as { id: number; input_type: string } | undefined) : undefined
+  if (!id || !goal) { res.status(404).json({ error: 'Goal not found' }); return }
+  const date = isoLocal(parseDate(req.query.date))
+  const last = db.prepare('SELECT id FROM custom_goal_sessions WHERE goal_id = ? AND date = ? ORDER BY id DESC LIMIT 1').get(id, date) as { id: number } | undefined
+  if (!last) { res.status(404).json({ error: 'No session to remove for that day' }); return }
+  db.prepare('DELETE FROM custom_goal_sessions WHERE id = ?').run(last.id)
+  res.json({ deleted: true, id: last.id })
+})
 // POST /api/custom-goals/:id/reset  — a quit goal starts again today (or on body.date). The longest run is kept.
 router.post('/:id/reset', (req: Request, res: Response) => {
   const db = getDb()

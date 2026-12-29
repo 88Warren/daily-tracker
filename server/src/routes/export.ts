@@ -203,6 +203,13 @@ export function buildExportFiles(): ZipFile[] {
     ),
   )
 
+  add(
+    'custom_goal_sessions.csv',
+    ['date', 'goal', 'period', 'amount'],
+    all('SELECT s.date, g.label, g.period, s.amount FROM custom_goal_sessions s JOIN custom_goals g ON g.id = s.goal_id ORDER BY s.date, g.label, s.id').map(
+      (r) => [r.date, r.label, r.period, r.amount] as never,
+    ),
+  )
   // ── Settings (no secrets: tokens live in a table that is never exported) ──
   add(
     'settings.csv',

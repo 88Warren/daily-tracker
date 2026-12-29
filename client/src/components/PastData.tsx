@@ -11,7 +11,7 @@ import { addActivity } from '../api/activities'
 import { addWorkoutSet } from '../api/workouts'
 import { runImport } from '../api/imports'
 import { useAuth } from './AuthContext'
-import { getCustomGoals, logCustomGoal } from '../api/customGoals'
+import { addGoalSession, getCustomGoals, logCustomGoal } from '../api/customGoals'
 import type { CustomGoal } from '../types'
 import { readLeadingDate } from '../utils/parseDate'
 import type { ImportSource, ImportSummary } from '../api/imports'
@@ -340,7 +340,7 @@ function OneAtATime() {
   const [goalVal, setGoalVal] = useState('')
   useEffect(() => {
     getCustomGoals().then((r) => {
-      const own = r.goals.filter((g) => g.period !== 'year' && ['counter', 'toggle', 'value', 'mood'].includes(g.input_type))
+      const own = r.goals.filter((g) => g.period !== 'year' && ['counter', 'toggle', 'value', 'mood', 'both'].includes(g.input_type))
       setMyGoals(own)
       setGoalId((cur) => cur ?? own[0]?.id ?? null)
     }).catch(() => {})
@@ -386,7 +386,8 @@ function OneAtATime() {
         })
       } else if (type === 'goal') {
         if (!chosenGoal) throw new Error('no goal')
-        await logCustomGoal(chosenGoal.id, { date, value: chosenGoal.input_type === 'toggle' ? 1 : parseFloat(goalVal) })
+        if (chosenGoal.input_type === 'both') await addGoalSession(chosenGoal.id, { date, amount: parseFloat(goalVal) || 0 })
+        else await logCustomGoal(chosenGoal.id, { date, value: chosenGoal.input_type === 'toggle' ? 1 : parseFloat(goalVal) })
         setGoalVal('')
       } else if (type === 'lift') {
         const sets = Math.max(1, parseInt(liftSets, 10) || 1)
@@ -559,8 +560,13 @@ function OneAtATime() {
             </p>
           ) : (
             <>
-              <label style={labelStyle}>{chosenGoal.input_type === 'mood' ? 'Mood, 1 (awful) to 5 (great)' : `Amount${chosenGoal.unit ? ` (${chosenGoal.unit})` : ''} for the day`}</label>
-              <TextInput type="number" step={chosenGoal.input_type === 'mood' ? '1' : 'any'} min={chosenGoal.input_type === 'mood' ? '1' : '0'} max={chosenGoal.input_type === 'mood' ? '5' : undefined} value={goalVal} onChange={e => setGoalVal(e.target.value)} required />
+              {chosenGoal.input_type === 'both' && (
+                <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', margin: '8px 0 0' }}>
+                  Adds one session on this date. Save again for each extra session.
+                </p>
+              )}
+              <label style={labelStyle}>{chosenGoal.input_type === 'both' ? `Amount this session${chosenGoal.amount_unit ? ` (${chosenGoal.amount_unit})` : ''}` : chosenGoal.input_type === 'mood' ? 'Mood, 1 (awful) to 5 (great)' : `Amount${chosenGoal.unit ? ` (${chosenGoal.unit})` : ''} for the day`}</label>
+              <TextInput type="number" step={chosenGoal.input_type === 'mood' ? '1' : 'any'} min={chosenGoal.input_type === 'mood' ? '1' : '0'} max={chosenGoal.input_type === 'mood' ? '5' : undefined} value={goalVal} onChange={e => setGoalVal(e.target.value)} required={chosenGoal.input_type !== 'both'} />
             </>
           )}
         </>

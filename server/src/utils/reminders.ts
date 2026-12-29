@@ -123,6 +123,15 @@ function goalMessage(g: GoalRow, date: string): { title: string; body: string; u
     const weighed = getDb().prepare('SELECT 1 FROM body_metrics WHERE date = ? AND weight_kg IS NOT NULL').get(date)
     return weighed ? null : { title: g.label, body: 'Time to log your weight.', url }
   }
+  if (g.input_type === 'both') {
+    const sessions = p.current
+    const amount = (p as unknown as { amount_current: number }).amount_current
+    const left = (g.amount_target ?? 0)
+    if (sessions >= g.target && amount >= left) return null
+    const noun = g.unit ? ` ${g.unit}` : ' sessions'
+    const au = g.amount_unit ? ` ${g.amount_unit}` : ''
+    return { title: g.label, body: `${round1(sessions)} of ${round1(g.target)}${noun}, ${round1(amount)} of ${round1(left)}${au} so far.`, url }
+  }
   const unit = g.unit ? ` ${g.unit}` : ''
   if (g.direction === 'below') {
     return p.today_value > 0 ? null : { title: g.label, body: `Log it today to keep your total right. Your limit is ${round1(g.target)}${unit}.`, url }

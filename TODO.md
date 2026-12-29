@@ -51,13 +51,6 @@ Last updated: 15 Dec 2026. All data is imported into production via the CSV impo
    - **How extra information is captured for different goals.** Decide whether extras are a fixed menu offered for every goal (location, duration, rounds, notes, a drop-down) or depend on the goal type. For example, a count goal could offer rounds and notes, an amount goal could offer the actual amount against the target, and a drop-down goal could offer its own options. Extras should be optional, so a simple goal stays simple.
    - **Link a goal to a data source in the add-goal flow.** A new goal can be typed in by hand, or fed by Garmin (steps, sleep, runs and walks) or Apple Health (runs and walks). This gives steps and sleep their own goals: daily steps target, hours of sleep (Garmin steps and sleep goals are built for the owner's account, in Settings). Decide which goal types each source can feed (steps is an amount, sleep is an amount in hours, runs and walks are count and distance), and what happens when the data and a typed-in entry disagree.
    - Related to item 1: decide the fields available when a new goal is added.
-7. **Custom goals: define amount and count, pick what applies**
-   - Clearly separate **amount** (a measured quantity, such as minutes, kg or litres) from **count** (how many times, such as sessions or rounds). Let a goal use amount, count, or both. Example: yoga could be 3 sessions a week (count) and 30 minutes each (amount).
-   - Keep goals from carrying fields that don't apply. Yoga doesn't need the variables used by quit goals, body weight or mood, so each goal should show only the measures chosen for it.
-   - Decide the goal types or templates offered when creating a goal (for example, yes/no, count, amount, count and amount, rating or scale, value over time), and which fields each one shows.
-   - Decide how the target is set and met for each type (for example, a weekly count, a daily amount, or both), and how this shows on the cards and in the Week, Month and Year views.
-   - Let a goal combine types (for example count and amount) as item 6 describes, so the templates here are starting points and not a single fixed choice.
-   - Related to items 1 and 6: this decides the base fields of a goal, and item 6 adds optional extras on top.
 
 ## Suggested (agreed, to look at tomorrow)
 

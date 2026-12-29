@@ -122,3 +122,49 @@ describe('monthly goals', () => {
     expect(res.body.goals[0]).toMatchObject({ label: 'Pages', period: 'month', total: 40 })
   })
 })
+describe('database made before count and amount goals', () => {
+  it('is rebuilt to allow them, keeping its goals and logs', () => {
+    const dir = path.join(getDbDir(), 'users')
+    fs.mkdirSync(dir, { recursive: true })
+    const old = new Database(path.join(dir, '779.db'))
+    old.exec(`
+      CREATE TABLE custom_goals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        period TEXT NOT NULL CHECK (period IN ('day','week','month','year')),
+        label TEXT NOT NULL,
+        unit TEXT NOT NULL DEFAULT '',
+        target REAL NOT NULL DEFAULT 1,
+        input_type TEXT NOT NULL DEFAULT 'counter' CHECK (input_type IN ('counter','toggle','value','quit','mood','weight')),
+        step REAL NOT NULL DEFAULT 1,
+        direction TEXT NOT NULL DEFAULT 'above' CHECK (direction IN ('above','below')),
+        display TEXT NOT NULL DEFAULT 'ring' CHECK (display IN ('ring','bar','number')),
+        rollup INTEGER NOT NULL DEFAULT 1,
+        fed_by_id INTEGER REFERENCES custom_goals(id) ON DELETE SET NULL,
+        q1 REAL, q2 REAL, q3 REAL, q4 REAL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        stopped_year INTEGER,
+        quit_since TEXT, best_days INTEGER NOT NULL DEFAULT 0, start_value REAL, remind_time TEXT, remind_days TEXT
+      );
+      CREATE TABLE custom_goal_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        goal_id INTEGER NOT NULL REFERENCES custom_goals(id) ON DELETE CASCADE,
+        date TEXT NOT NULL,
+        value REAL NOT NULL DEFAULT 0,
+        UNIQUE(goal_id, date)
+      );
+      INSERT INTO custom_goals (period, label, remind_time) VALUES ('week', 'Pages', '18:00');
+      INSERT INTO custom_goal_logs (goal_id, date, value) VALUES (1, '2026-01-01', 3);
+    `)
+    old.close()
+    const db = getUserDb(779)
+    expect(db.prepare('SELECT label, remind_time, amount_target, amount_unit FROM custom_goals').all()).toEqual([
+      { label: 'Pages', remind_time: '18:00', amount_target: null, amount_unit: '' },
+    ])
+    expect(db.prepare('SELECT COUNT(*) AS n FROM custom_goal_logs').get()).toEqual({ n: 1 })
+    expect(() => db.prepare("INSERT INTO custom_goals (period, label, input_type, amount_target) VALUES ('week', 'Yoga', 'both', 90)").run()).not.toThrow()
+    // a second start leaves it alone
+    db.close()
+    expect(() => getUserDb(779)).not.toThrow()
+  })
+})

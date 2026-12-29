@@ -1,5 +1,6 @@
 import { getDb } from '../db/database'
 import { parseParkrunNote } from './parkrunNote'
+import { customGoalsYear } from './customGoalsReview'
 import { FitnessGoalRow, fitnessHistory } from './fitnessGoals'
 import { SERVICES } from './yearReviewServices'
 import type { ServiceValues } from './yearReviewServices'
@@ -138,6 +139,7 @@ export function buildSummary(year: number) {
   return {
     year,
     fitness_goals: fitness,
+    custom_goals: customGoalsYear(year),
     movement: {
       active_days: activeDays,
       miles_run: r1(milesRun),

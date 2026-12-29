@@ -232,7 +232,7 @@ function initSchema(db: Database.Database): void {
       label       TEXT NOT NULL,
       unit        TEXT NOT NULL DEFAULT '',
       target      REAL NOT NULL DEFAULT 1,
-      input_type  TEXT NOT NULL DEFAULT 'counter' CHECK (input_type IN ('counter','toggle','value','quit','mood','weight')),
+      input_type  TEXT NOT NULL DEFAULT 'counter' CHECK (input_type IN ('counter','toggle','value','quit','mood','weight','both')),
       step        REAL NOT NULL DEFAULT 1,
       direction   TEXT NOT NULL DEFAULT 'above' CHECK (direction IN ('above','below')),
       display     TEXT NOT NULL DEFAULT 'ring' CHECK (display IN ('ring','bar','number')),
@@ -250,6 +250,15 @@ function initSchema(db: Database.Database): void {
       value     REAL NOT NULL DEFAULT 0,
       UNIQUE(goal_id, date)
     );
+    -- Goals that count sessions and add up an amount (yoga: 3 sessions and 90 minutes a week).
+    -- Each session is one row with its own amount, because the amount differs every time.
+    CREATE TABLE IF NOT EXISTS custom_goal_sessions (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      goal_id   INTEGER NOT NULL REFERENCES custom_goals(id) ON DELETE CASCADE,
+      date      TEXT NOT NULL,
+      amount    REAL NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_custom_goal_sessions ON custom_goal_sessions(goal_id, date);
   `)
 
   // Fitness goals: a run and/or walk goal with a distance target, a sessions target, or both, each over its own period.
@@ -297,7 +306,7 @@ function initSchema(db: Database.Database): void {
   // A yearly goal of your own can be stopped from a given year on; its logs are kept
   try { db.exec(`ALTER TABLE custom_goals ADD COLUMN stopped_year INTEGER`) } catch { /* already exists */ }
   // Quit goals (date stopped, best run), body weight goals (starting weight) and goal reminders
-  for (const col of ['quit_since TEXT', 'best_days INTEGER NOT NULL DEFAULT 0', 'start_value REAL', 'remind_time TEXT', 'remind_days TEXT']) {
+  for (const col of ['quit_since TEXT', 'best_days INTEGER NOT NULL DEFAULT 0', 'start_value REAL', 'remind_time TEXT', 'remind_days TEXT', 'amount_target REAL', "amount_unit TEXT NOT NULL DEFAULT ''"]) {
     try { db.exec(`ALTER TABLE custom_goals ADD COLUMN ${col}`) } catch { /* already exists */ }
   }
   upgradeCustomGoalsTable(db)
@@ -560,10 +569,13 @@ function upgradeCustomGoalsTable(db: Database.Database): void {
   if (!row) return
   const oldPeriod = "CHECK (period IN ('day','week','year'))"
   const oldType = "CHECK (input_type IN ('counter','toggle','value'))"
-  if (!row.sql.includes(oldPeriod) && !row.sql.includes(oldType)) return // already current, or not a shape we know: leave it alone
+  // Count-and-amount goals came later: the type list needs 'both'
+  const noBoth = "CHECK (input_type IN ('counter','toggle','value','quit','mood','weight'))"
+  if (!row.sql.includes(oldPeriod) && !row.sql.includes(oldType) && !row.sql.includes(noBoth)) return // already current, or not a shape we know: leave it alone
   const next = row.sql
     .replace(oldPeriod, "CHECK (period IN ('day','week','month','year'))")
-    .replace(oldType, "CHECK (input_type IN ('counter','toggle','value','quit','mood','weight'))")
+    .replace(oldType, noBoth)
+    .replace(noBoth, "CHECK (input_type IN ('counter','toggle','value','quit','mood','weight','both'))")
     .replace(/CREATE TABLE (IF NOT EXISTS )?"?custom_goals"?/, 'CREATE TABLE custom_goals_new')
   db.pragma('foreign_keys = OFF')
   try {

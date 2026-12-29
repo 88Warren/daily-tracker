@@ -754,6 +754,7 @@ function goalSummary(g: CustomGoal, shown: boolean, weightUnit: WeightUnit): str
     : g.input_type === 'mood' ? 'Mood'
     : g.input_type === 'weight' ? `${g.direction === 'below' ? 'Lose to' : 'Gain to'} ${formatWeight(g.target, weightUnit)}`
     : g.input_type === 'toggle' ? `${n(g.target)} ${g.period === 'day' ? 'done' : 'days done'}`
+    : g.input_type === 'both' ? `${n(g.target)} ${g.unit || 'sessions'} and ${n(g.amount_target ?? 0)}${g.amount_unit ? ` ${g.amount_unit}` : ''}`
     : `${g.direction === 'below' ? 'Under ' : ''}${n(g.target)}${unit}`
   const when = g.input_type === 'quit' || g.input_type === 'mood' || g.input_type === 'weight' ? '' : `${PERIOD_NOUN[g.period][0].toUpperCase()}${PERIOD_NOUN[g.period].slice(1)} · `
   const parts = [`${when}${what}`]
@@ -818,7 +819,8 @@ function GoalEditor({ goal, feeders, onChange, shown, onToggleShown }: {
   const shorter = feeders.filter((f) => PERIOD_RANK[f.period] < PERIOD_RANK[goal.period] && f.id !== goal.id)
   // Quit, mood and body weight goals have their own cards and are tracked day by day
   const special = goal.input_type === 'quit' || goal.input_type === 'mood' || goal.input_type === 'weight'
-  const adds = !special && !fed // counter, yes/no and amount goals
+  const isBoth = goal.input_type === 'both'
+  const adds = !special && !fed && !isBoth // counter, yes/no and amount goals
   return (
     <div style={{ ...editorBox, border: 0, padding: 0, backgroundColor: 'transparent' }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -837,8 +839,8 @@ function GoalEditor({ goal, feeders, onChange, shown, onToggleShown }: {
           {goal.input_type === 'weight' ? (
             <WeightTargetField kg={goal.target} onChange={(kg) => onChange({ target: kg })} />
           ) : (
-            <Field label={goal.input_type === 'quit' ? 'Goal (days)' : 'Target'}>
-              <NumInput value={goal.target} onChange={(n) => n !== null && n > 0 && onChange({ target: n })} />
+            <Field label={goal.input_type === 'quit' ? 'Goal (days)' : isBoth ? 'Sessions' : 'Target'}>
+              <NumInput value={goal.target} onChange={(n) => n !== null && n > 0 && (!isBoth || Number.isInteger(n)) && onChange({ target: n })} />
             </Field>
           )}
           {!special && (
@@ -846,6 +848,16 @@ function GoalEditor({ goal, feeders, onChange, shown, onToggleShown }: {
               <input type="text" value={goal.unit} maxLength={20} onChange={(e) => onChange({ unit: e.target.value })} style={inputStyle} onFocus={focusIn} onBlur={focusOut} />
             </Field>
           )}
+        </div>
+      )}
+      {isBoth && (
+        <div style={fieldGrid}>
+          <Field label="Amount to reach">
+            <NumInput value={goal.amount_target ?? 0} onChange={(n) => n !== null && n > 0 && onChange({ amount_target: n })} />
+          </Field>
+          <Field label="Amount unit">
+            <input type="text" value={goal.amount_unit ?? ''} maxLength={20} onChange={(e) => onChange({ amount_unit: e.target.value })} style={inputStyle} onFocus={focusIn} onBlur={focusOut} />
+          </Field>
         </div>
       )}
       {goal.input_type === 'quit' && (
@@ -915,7 +927,7 @@ function GoalEditor({ goal, feeders, onChange, shown, onToggleShown }: {
           Show the weekly total on the Week page
         </label>
       )}
-      {goal.period !== 'day' && !special && (shorter.length > 0 || fed) && (
+      {goal.period !== 'day' && !special && !isBoth && (shorter.length > 0 || fed) && (
         <Field label="Filled in by">
           <select
             value={goal.fed_by_id ?? ''}

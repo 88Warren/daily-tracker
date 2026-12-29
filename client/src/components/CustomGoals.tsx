@@ -3,7 +3,7 @@ import { format } from 'date-fns'
 import { Card } from './Card'
 import { ProgressRing, RING_SIZE, RING_STROKE } from './ProgressRing'
 import type { CardItem } from './CardGrid'
-import { getCustomGoals, logCustomGoal, resetQuitGoal } from '../api/customGoals'
+import { addGoalSession, getCustomGoals, logCustomGoal, removeLatestGoalSession, resetQuitGoal } from '../api/customGoals'
 import { logMetric } from '../api/metrics'
 import { btnGold, btnGoldOutline, cardTitle } from '../styles/buttons'
 import type { CustomGoal, GoalDirection, GoalDisplay } from '../types'
@@ -37,6 +37,27 @@ export function useCustomGoals() {
     }
   }
 
+  /** Count and amount goals: one session with its own amount */
+  async function addSession(id: number, amount: number) {
+    if (pending.has(id)) return
+    setPending((s) => new Set(s).add(id))
+    try {
+      await addGoalSession(id, { date, amount })
+      await load()
+    } finally {
+      setPending((s) => { const n = new Set(s); n.delete(id); return n })
+    }
+  }
+  async function undoSession(id: number) {
+    if (pending.has(id)) return
+    setPending((s) => new Set(s).add(id))
+    try {
+      await removeLatestGoalSession(id, date)
+      await load()
+    } finally {
+      setPending((s) => { const n = new Set(s); n.delete(id); return n })
+    }
+  }
   async function reset(id: number) {
     await resetQuitGoal(id)
     await load()
@@ -45,7 +66,7 @@ export function useCustomGoals() {
     await logMetric({ date, weight_kg: kg })
     await load()
   }
-  return { goals, pending, log, reset, logWeight }
+  return { goals, pending, log, addSession, undoSession, reset, logWeight }
 }
 
 // ── Visual (ring / bar / number) ──────────────────────────────────────────────
@@ -199,12 +220,101 @@ function GoalCard({ title, subtitle, display, value, target, unit, controls, pen
   )
 }
 
+// ── Count and amount goals ────────────────────────────────────────────────────
+
+function Bar({ value, target, unit }: { value: number; target: number; unit: string }) {
+  const pct = Math.min(100, target > 0 ? (value / target) * 100 : 0)
+  return (
+    <div style={{ padding: '0 0 12px' }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 4, fontVariantNumeric: 'tabular-nums' }}>
+        <span style={{ fontSize: 'var(--text-xl)', fontWeight: 700, lineHeight: 1 }}>{round1(value)}</span>
+        <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>/ {round1(target)} {unit}{value >= target ? ' ✓' : ''}</span>
+      </div>
+      <div style={{ height: 6, borderRadius: 3, backgroundColor: 'var(--color-border)', overflow: 'hidden', marginTop: 6 }}>
+        <div style={{ height: '100%', width: `${pct}%`, backgroundColor: 'var(--color-accent)', borderRadius: 3, transition: 'width var(--transition-fast)' }} />
+      </div>
+    </div>
+  )
+}
+
+/** Add a session with the amount it took this time, or take the latest one of today away. */
+function SessionControls({ goal, pending, onAdd, onUndo }: {
+  goal: CustomGoal
+  pending: boolean
+  onAdd: (amount: number) => void
+  onUndo: () => void
+}) {
+  const [input, setInput] = useState('')
+  const n = input.trim() === '' ? 0 : parseFloat(input)
+  const valid = !isNaN(n) && n >= 0
+  const unit = goal.amount_unit ?? ''
+  const submit = () => { if (valid && !pending) { onAdd(n); setInput('') } }
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <input
+        type="number" min={0} inputMode="decimal" value={input} disabled={pending}
+        onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()}
+        placeholder={unit ? `This time, ${unit}` : 'This time'} aria-label={unit ? `Amount this time, ${unit}` : 'Amount this time'}
+        style={inputStyle}
+        onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-accent)' }}
+        onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }}
+      />
+      <button onClick={submit} disabled={pending || !valid} style={{ ...btnGold, opacity: valid && !pending ? 1 : 0.5, cursor: valid && !pending ? 'pointer' : 'not-allowed' }}>
+        Add session
+      </button>
+      {goal.today_value > 0 && (
+        <button onClick={onUndo} disabled={pending} style={{ ...btnGoldOutline, cursor: pending ? 'not-allowed' : 'pointer' }}>
+          Undo last session
+        </button>
+      )}
+    </div>
+  )
+}
+
+function BothCard({ title, subtitle, count, countTarget, countUnit, amount, amountTarget, amountUnit, controls, pending }: {
+  title: string
+  subtitle?: string
+  count: number
+  countTarget: number
+  countUnit: string
+  amount: number
+  amountTarget: number
+  amountUnit: string
+  controls?: React.ReactNode
+  pending?: boolean
+}) {
+  return (
+    <Card style={{ opacity: pending ? 0.65 : 1, transition: 'opacity var(--transition-fast)' }}>
+      <div style={{ padding: '10px 0 12px' }}>
+        <div style={cardTitle}>{title}</div>
+        {subtitle && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginTop: 2 }}>{subtitle}</div>}
+      </div>
+      <Bar value={count} target={countTarget} unit={countUnit || 'sessions'} />
+      <Bar value={amount} target={amountTarget} unit={amountUnit} />
+      {controls}
+    </Card>
+  )
+}
+
 export type CustomGoalsState = ReturnType<typeof useCustomGoals>
 
 const customId = (g: CustomGoal) => `custom:${g.id}`
 
 function loggableCard(g: CustomGoal, c: CustomGoalsState, value: number, target: number, subtitle?: string): CardItem {
   const isPending = c.pending.has(g.id)
+  if (g.input_type === 'both') {
+    return {
+      id: customId(g),
+      node: (
+        <BothCard
+          title={g.label} subtitle={subtitle} pending={isPending}
+          count={g.current} countTarget={g.target} countUnit={g.unit}
+          amount={g.amount_current ?? 0} amountTarget={g.amount_target ?? 0} amountUnit={g.amount_unit ?? ''}
+          controls={<SessionControls goal={g} pending={isPending} onAdd={(a) => c.addSession(g.id, a)} onUndo={() => c.undoSession(g.id)} />}
+        />
+      ),
+    }
+  }
   return {
     id: customId(g),
     node: (
@@ -378,7 +488,13 @@ export function customWeekItems(c: CustomGoalsState): CardItem[] {
     .filter((g) => g.period === 'day' && g.rollup && !feeds.has(g.id))
     .map((g) => ({
       id: customId(g),
-      node: (
+      node: g.input_type === 'both' ? (
+        <BothCard
+          title={g.label} subtitle="Daily goal, this week"
+          count={g.week_total ?? 0} countTarget={g.week_target ?? g.target * 7} countUnit={g.unit}
+          amount={g.week_amount ?? 0} amountTarget={g.week_amount_target ?? (g.amount_target ?? 0) * 7} amountUnit={g.amount_unit ?? ''}
+        />
+      ) : (
         <GoalCard
           title={g.label}
           subtitle="Daily goal, this week"

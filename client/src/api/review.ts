@@ -32,8 +32,34 @@ export interface FitnessYearGoal {
     total: number | null
   }>
 }
+/** One of your own goals over a year. Which fields are set depends on its type and timescale. */
+export interface CustomYearGoal {
+  id: number
+  label: string
+  period: 'day' | 'week' | 'month' | 'year'
+  input_type: 'counter' | 'toggle' | 'value' | 'quit' | 'mood' | 'weight' | 'both'
+  direction: 'above' | 'below'
+  unit: string
+  target: number
+  amount_target: number | null
+  amount_unit: string
+  total?: number
+  amount_total?: number
+  days_logged?: number
+  /** yearly goals */
+  met?: boolean
+  /** daily, weekly and monthly goals */
+  met_periods?: number
+  total_periods?: number
+  quit_days?: number
+  best_days?: number
+  average?: number
+  weight_start?: number | null
+  weight_end?: number
+}
 export interface YearSummary {
   year: number
+  custom_goals: CustomYearGoal[]
   fitness_goals: FitnessYearGoal[]
   movement: {
     active_days: number

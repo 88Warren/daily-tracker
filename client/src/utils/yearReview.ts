@@ -183,6 +183,39 @@ export function buildSections(
         rows,
       })
     }
+    const mine = s.custom_goals ?? []
+    if (mine.length > 0) {
+      const per = { day: 'days', week: 'weeks', month: 'months', year: 'year' } as const
+      const noun = (g: (typeof mine)[number]) => (g.unit ? ` ${g.unit}` : '')
+      const rows: Row[] = mine.map((g): Row => {
+        if (g.input_type === 'quit') return { label: g.label, value: `${g.quit_days ?? 0} days`, note: `best run ${Math.max(g.best_days ?? 0, g.quit_days ?? 0)} days, goal ${num(g.target)}` }
+        if (g.input_type === 'mood') return { label: g.label, value: `${num(g.average ?? 0)} out of 5`, note: `${g.days_logged ?? 0} days logged` }
+        if (g.input_type === 'weight') {
+          const from = g.weight_start != null ? `${wt(g.weight_start)} → ` : ''
+          return { label: g.label, value: `${from}${wt(g.weight_end ?? 0)}`, note: `goal ${wt(g.target)}` }
+        }
+        const both = g.input_type === 'both'
+        const amountUnit = g.amount_unit ? ` ${g.amount_unit}` : ''
+        const total = both
+          ? `${num(g.total ?? 0)} ${g.unit || 'sessions'}, ${num(g.amount_total ?? 0)}${amountUnit}`
+          : g.input_type === 'toggle' ? `${num(g.total ?? 0)} ${(g.total ?? 0) === 1 ? 'day' : 'days'}` : `${num(g.total ?? 0)}${noun(g)}`
+        const limit = g.direction === 'below'
+        if (g.period === 'year') {
+          const target = both ? `${num(g.target)} ${g.unit || 'sessions'}, ${num(g.amount_target ?? 0)}${amountUnit}` : `${num(g.target)}${noun(g)}`
+          return { label: g.label, value: total, note: `${limit ? 'limit' : 'goal'} ${target}, ${g.met ? (limit ? 'kept' : 'met') : (limit ? 'passed' : 'not met')}` }
+        }
+        const periods = g.total_periods ?? 0
+        return {
+          label: g.label, value: total,
+          note: periods > 0 ? `${limit ? 'under the limit' : 'goal met'} in ${g.met_periods ?? 0} of ${periods} ${per[g.period]}` : undefined,
+        }
+      })
+      out.push({
+        key: 'goals', title: 'Your goals', theme: 'plum',
+        headline: { value: String(mine.length), label: mine.length === 1 ? 'goal tracked' : 'goals tracked' },
+        rows,
+      })
+    }
     const bd = s.body
     if (bd.weight_start !== null && bd.weight_end !== null && bd.weight_start !== bd.weight_end) {
       const diff = Math.round((bd.weight_end - bd.weight_start) * 10) / 10

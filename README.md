@@ -95,6 +95,17 @@ Settings > Appearance has **Distance** (miles or kilometres) and **Weight** (kg,
 - **Pasted notes** read a unit if one is written ("62.1kg", "137lb", "9st 11lb", "5km", "3.1mi") and use the chosen unit for a bare number.
 - **Not converted:** CSV import and export keep their fixed units (km and kg, named in the column headers), so old files still import. Drinks stay in ml, pints and UK units. Your own amount goals keep the unit you typed for them; a suggested distance goal ("Cycle 20 miles") is offered in km to someone using km. Garmin and Apple Health are converted to km when they arrive.
 
+## Count and amount goals
+
+A goal type for things you do in sessions, where each session takes a different amount: yoga, swimming, a workout. Pick **Count and amount** when adding a goal, or choose a suggestion such as Yoga, Work out or Swim.
+
+- **Targets:** a number of sessions and a total amount over one timescale (day, week, month or year). For example, 3 sessions and 90 minutes a week. The goal is met when both are reached.
+- **Logging:** type how much this session was and tap **Add session**. Each session keeps its own amount. **Undo last session** removes the latest one of the day. Past sessions can be added in Add past data.
+- **Where it shows:** a card with two progress bars on Today, Week or Month, depending on the timescale. Daily goals also show a week total on the Week page. History and the Year page chart the sessions and the amount.
+- **Which types a suggestion offers:** body weight and mood suggestions only offer their own type. Quit and reduce goals offer count, amount, yes/no and quit. Everything else offers count, amount, count and amount, and yes/no. A goal made from scratch offers those four, with quit, mood and body weight under "More types".
+- **Limits:** a count and amount goal can't be changed to another type later, can't be a limit to stay under, and can't be filled in by or fill in another goal.
+- **Where it is stored:** `custom_goals` (with `amount_target` and `amount_unit`) and `custom_goal_sessions`, one row per session. The export has `custom_goal_sessions.csv`. Databases made before this are rebuilt once on start-up, so back up before deploying.
+
 ## Run and walk goals
 
 Add one from **Settings > Your goals > Add goal > Fitness** ("Run", "Walk" or "Run or walk"). These are separate from the built-in Run and Walk goals, which are not changed.
@@ -112,7 +123,8 @@ Add one from **Settings > Your goals > Add goal > Fitness** ("Run", "Walk" or "R
 
 `/review` (linked from the Year view) shows a year at a glance and can play it as a story, like Spotify Wrapped. Pick the year with the arrows; the current year shows "so far".
 
-- **From your own logs:** distance run and walked, days active, fastest 5K, weights sessions and total lifted, press-ups and water, alcohol units against your goal and drink-free days, average calories and protein, books finished, parkruns and weight change. Numbers are compared with the year before when it has data.
+- **From your own logs:** distance run and walked, days active, fastest 5K, weights sessions and total lifted, press-ups and water, alcohol units against your goal and drink-free days, average calories and protein, books finished, parkruns and weight change, your run and walk goals, and every goal of your own (see below). Numbers are compared with the year before when it has data.
+- **Your goals:** one section lists each of your own goals. A daily, weekly or monthly goal shows its total and how many days, weeks or months met the target (or stayed under the limit). A yearly goal shows its total and whether it was met. A count and amount goal is met in a period only when both are reached. Quit goals show the days and best run, mood shows the average, and body weight shows the start and end weight. Days, weeks and months before the goal was made are not counted, and one still running counts once it is met or a limit is passed.
 - **From other apps:** type in the numbers from Spotify, Strava and Duolingo's own year-in-review (or any highlights under "Other") with Add or Edit. They are stored per year and sit alongside your own, with the same comparison against last year's numbers when you have entered both.
 - **Import and export:** these numbers are in the export as `year_in_review.csv` (columns `year, service, field, value`) and import back from History > Add past data. A service already filled in for a year is left as it is.
 

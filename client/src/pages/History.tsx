@@ -102,7 +102,7 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
         getWorkoutDays(start, end).catch(() => ({ days: [] as WorkoutDay[] })),
         getParkruns({ start, end }).catch(() => ({ parkruns: [] as ParkrunEntry[] })),
         getBooks().catch(() => ({ books: [] as Book[] })),
-        isNew && !fixedMode ? getCustomGoalHistory(start, end).catch(() => [] as CustomGoalHistory[]) : Promise.resolve([] as CustomGoalHistory[]),
+        !fixedMode ? getCustomGoalHistory(start, end).catch(() => [] as CustomGoalHistory[]) : Promise.resolve([] as CustomGoalHistory[]),
         getFitnessHistory(start, end).catch(() => [] as FitnessGoalHistory[]),
       ])
       setMyGoals(mine)
@@ -118,7 +118,12 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
           id: g.id, year: ref.getFullYear(), goal_key: `custom_${g.id}`, target: g.target, direction: g.direction,
           label: g.label, unit: g.unit, q1: g.q1, q2: g.q2, q3: g.q3, q4: g.q4, current: g.current,
         }) as YearlyGoal)
-        list = [...list, ...mine]
+        // A count and amount goal has two yearly figures: the sessions and the amount
+        const amounts = (custom?.goals ?? []).filter((g) => g.period === 'year' && g.input_type === 'both' && (g.stopped_year == null || ref.getFullYear() < g.stopped_year)).map((g) => ({
+          id: g.id, year: ref.getFullYear(), goal_key: `custom_${g.id}_amount`, target: g.amount_target ?? 0, direction: 'above' as const,
+          label: `${g.label} (${g.amount_unit || 'amount'})`, unit: g.amount_unit ?? '', q1: null, q2: null, q3: null, q4: null, current: g.amount_current ?? 0,
+        }) as YearlyGoal)
+        list = [...list, ...mine, ...amounts]
       }
       setYearly(list)
       if (!liftEx && trends.lift_exercises.length) setLiftEx(trends.lift_exercises[0])
@@ -296,8 +301,20 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
           </div>
           )}
 
-          {/* ── Your own daily and weekly goals (new accounts) ── */}
-          {myGoals.map((g) => (
+          {/* ── Your own daily, weekly and monthly goals ── */}
+          {myGoals.map((g) => g.input_type === 'both' ? (
+            <Card key={g.id}>
+              <PanelHeader title={g.label} />
+              <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>{g.unit || 'Sessions'}</div>
+              <BarChartPanel buckets={bucketPoints(g.points)} color="var(--color-accent)" emptyMsg={`No ${g.label.toLowerCase()} sessions in this period.`} whole />
+              <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, marginTop: 'var(--space-3)' }}>{g.amount_unit || 'Amount'}</div>
+              <BarChartPanel buckets={bucketPoints(g.amount_points ?? [])} color="var(--color-accent)" emptyMsg={`No ${g.amount_unit || 'amount'} logged for ${g.label.toLowerCase()} in this period.`} />
+              <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)', marginTop: 6 }}>
+                {`${g.total} ${g.total === 1 ? 'session' : 'sessions'}, ${Math.round((g.amount_total ?? 0) * 10) / 10}${g.amount_unit ? ` ${g.amount_unit}` : ''} in total`}
+                {g.days_logged ? ` over ${g.days_logged} ${g.days_logged === 1 ? 'day' : 'days'}` : ''}
+              </p>
+            </Card>
+          ) : (
             <Card key={g.id}>
               <PanelHeader title={g.label} />
               {g.input_type === 'mood' ? (

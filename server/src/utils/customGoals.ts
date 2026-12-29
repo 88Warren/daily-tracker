@@ -1,7 +1,10 @@
 import { getDb } from '../db/database'
 
-/** How a goal is logged. quit, mood and weight are special: they do not add up amounts like the first three. */
-export const INPUT_TYPES = ['counter', 'toggle', 'value', 'quit', 'mood', 'weight'] as const
+/**
+ * How a goal is logged. quit, mood and weight are special: they do not add up amounts like the first three.
+ * both counts sessions and adds up an amount, with one row per session in custom_goal_sessions.
+ */
+export const INPUT_TYPES = ['counter', 'toggle', 'value', 'quit', 'mood', 'weight', 'both'] as const
 export type InputType = (typeof INPUT_TYPES)[number]
 /** Types that live on the Today page and have no weekly or monthly roll-up. */
 export const DAILY_ONLY_TYPES: readonly string[] = ['quit', 'mood', 'weight']
@@ -33,6 +36,9 @@ export interface GoalRow {
   /** reminder: time like 18:30, and which days (weekdays 0-6 for daily and weekly goals, a day of the month for the rest) */
   remind_time: string | null
   remind_days: string | null
+  /** count and amount goals: the amount to reach (target is the number of sessions) and its unit */
+  amount_target: number | null
+  amount_unit: string
 }
 
 // ── Date helpers (local time, so dates never shift across midnight/UTC) ──────
@@ -73,6 +79,34 @@ export function withProgress(g: GoalRow, date: Date) {
     ...g,
     rollup: !!g.rollup,
     today_value: sum(g.id, day, day),
+  }
+  if (g.input_type === 'both') {
+    const total = (start: string, end: string) =>
+      db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS a FROM custom_goal_sessions WHERE goal_id = ? AND date >= ? AND date <= ?')
+        .get(g.id, start, end) as { n: number; a: number }
+    const today = total(day, day)
+    out.today_value = today.n
+    out.today_amount = Math.round(today.a * 1000) / 1000
+    const span = g.period === 'day' ? { start: day, end: day }
+      : g.period === 'week' ? week
+      : g.period === 'month' ? { start: `${month}-01`, end: `${month}-31` }
+      : { start: `${y}-01-01`, end: `${y}-12-31` }
+    const now = total(span.start, span.end)
+    out.current = now.n
+    out.amount_current = Math.round(now.a * 1000) / 1000
+    if (g.period === 'day') {
+      const w = total(week.start, week.end)
+      out.week_total = w.n
+      out.week_target = g.target * 7
+      out.week_amount = Math.round(w.a * 1000) / 1000
+      out.week_amount_target = (g.amount_target ?? 0) * 7
+    } else if (g.period === 'year') {
+      const m = total(`${month}-01`, `${month}-31`)
+      out.month_total = m.n
+      out.month_amount = Math.round(m.a * 1000) / 1000
+    }
+    out.fed_by_label = null
+    return out
   }
   if (g.input_type === 'quit') {
     const days = g.quit_since ? Math.max(0, daysBetween(g.quit_since, day)) : 0

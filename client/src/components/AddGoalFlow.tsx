@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { TEMPLATE_CATEGORIES } from './goalTemplates'
+import { TEMPLATE_CATEGORIES, typesFor } from './goalTemplates'
 import type { GoalTemplate } from './goalTemplates'
 import { useAuth } from './AuthContext'
 import { enableBuiltInGoal, getBuiltInGoals } from '../api/builtinGoals'
@@ -23,13 +23,16 @@ const PERIODS: Array<{ value: GoalPeriod; label: string; per: string }> = [
 ]
 
 const TYPES: Array<{ value: GoalInputType; title: string; text: string }> = [
-  { value: 'counter', title: 'Count', text: 'Tap + and − to add up how often you do it, e.g. sessions or glasses' },
-  { value: 'toggle', title: 'Yes / no', text: 'Tick it off when it is done, e.g. Stretch, Take vitamins' },
+  { value: 'counter', title: 'Count', text: 'Tap + and − to add up how often you do it, e.g. glasses of water' },
   { value: 'value', title: 'Amount', text: 'Type in how much, e.g. minutes read, miles run, hours slept' },
+  { value: 'both', title: 'Count and amount', text: 'Count each session and add up an amount that differs every time, e.g. yoga: 3 sessions and 90 minutes a week' },
+  { value: 'toggle', title: 'Yes / no', text: 'Tick it off when it is done, e.g. Stretch, Take vitamins' },
   { value: 'quit', title: 'Quit', text: 'Count the days since you stopped a bad habit, e.g. Quit smoking' },
   { value: 'mood', title: 'Mood', text: 'Record how you feel each day and see it over time' },
   { value: 'weight', title: 'Body weight', text: 'Follow your weight towards a target, e.g. Lose weight, Bulk up' },
 ]
+/** Ways of logging a goal you make yourself that most goals do not need: shown only when asked for */
+const MORE_TYPES: GoalInputType[] = ['quit', 'mood', 'weight']
 
 const PERIOD_NOUN: Record<GoalPeriod, string> = { day: 'daily', week: 'weekly', month: 'monthly', year: 'yearly' }
 const todayIso = () => {
@@ -73,6 +76,13 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
   const [direction, setDirection] = useState<GoalDirection>('above')
   const [target, setTarget] = useState('1')
   const [amountStep, setAmountStep] = useState('1')
+  // Count and amount goals: the amount to reach and its unit (the goal's target is the number of sessions)
+  const [amountTarget, setAmountTarget] = useState('')
+  const [amountUnit, setAmountUnit] = useState('minutes')
+  // Which ways of logging this goal are offered. A suggestion offers only the ones that fit it.
+  const [typeOptions, setTypeOptions] = useState<GoalInputType[]>(typesFor(undefined))
+  const [custom, setCustom] = useState(false)
+  const [moreTypes, setMoreTypes] = useState(false)
   const [quitSince, setQuitSince] = useState(todayIso())
   const [fedBy, setFedBy] = useState('')
   const [reminder, setReminder] = useState<ReminderValue>({ time: null, days: null })
@@ -108,6 +118,11 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
       return
     }
     const type = t?.input_type ?? 'counter'
+    setTypeOptions(typesFor(t))
+    setCustom(!t)
+    setMoreTypes(false)
+    setAmountTarget(t?.amount_target ? String(t.amount_target) : '')
+    setAmountUnit(t?.amount_unit ?? 'minutes')
     setLabel(t?.label ?? '')
     // A suggestion in miles ("Cycle 20 miles") becomes km for someone using km. Your own goals keep the unit you give them.
     const kmSuggestion = !!t && isMilesUnit(t.unit) && km
@@ -135,6 +150,7 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
     if (next === 'quit') { setUnit('days'); setTarget('30') }
     else if (next === 'weight') { setUnit('kg'); setTarget(''); setDirection('below') }
     else if (next === 'mood') { setUnit('') }
+    else if (next === 'both') { if (inputType === 'quit' || inputType === 'weight') setTarget('3'); if (unit.trim() === '') setUnit('sessions'); setDirection('above') }
     else { if (inputType === 'quit' || inputType === 'weight') { setUnit(''); setTarget('1') }; if (next === 'toggle') setDirection('above') }
     setReminder((r) => (r.time ? defaultReminder(next === 'quit' || next === 'mood' || next === 'weight' ? 'day' : chosenPeriod) : r))
   }
@@ -157,10 +173,10 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
 
   const targetNum = inputType === 'weight' ? (weightEntry.kg ?? NaN) : parseFloat(target)
   const stepNum = parseFloat(amountStep)
-  const fedGoal = !special && chosenPeriod === 'year' && fedBy !== ''
+  const fedGoal = !special && inputType !== 'both' && chosenPeriod === 'year' && fedBy !== ''
   // What the shorter goals would be, worked out from this one. Yes/no goals count days, so a daily one is 1.
   const round1 = (n: number) => Math.round(n * 10) / 10
-  const canBreakDown = !special && !fedGoal && (chosenPeriod === 'week' || chosenPeriod === 'month')
+  const canBreakDown = !special && inputType !== 'both' && !fedGoal && (chosenPeriod === 'week' || chosenPeriod === 'month')
   const suggestedWeekly = targetNum > 0 ? Math.max(inputType === 'toggle' ? 1 : 0.1, round1(targetNum / 4.3)) : 0
   const suggestedDaily = inputType === 'toggle' ? 1 : targetNum > 0 ? Math.max(0.1, round1(targetNum / (chosenPeriod === 'week' ? 7 : 30))) : 0
   const weeklyTarget = parseFloat(weeklyOverride ?? String(suggestedWeekly))
@@ -173,6 +189,7 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
     && (!needsTarget || targetNum > 0)
     && (fedGoal || inputType !== 'counter' || stepNum > 0)
     && (inputType !== 'quit' || /^\d{4}-\d{2}-\d{2}$/.test(quitSince))
+    && (inputType !== 'both' || (Number.isInteger(targetNum) && parseFloat(amountTarget) > 0))
     && breakDownOk
   const per = PERIODS.find((p) => p.value === effectivePeriod)!.per
 
@@ -189,6 +206,13 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
       if (inputType === 'quit') { await onCreate({ ...common, input_type: 'quit', unit: 'days', target: targetNum, quit_since: quitSince }); onDone() }
       else if (inputType === 'mood') { await onCreate({ ...common, input_type: 'mood', target: 1 }); onDone() }
       else if (inputType === 'weight') { await onCreate({ ...common, input_type: 'weight', unit: 'kg', target: targetNum, direction }); onDone() }
+      else if (inputType === 'both') {
+        await onCreate({
+          ...common, input_type: 'both', unit: unit.trim() || 'sessions', target: targetNum,
+          amount_target: parseFloat(amountTarget), amount_unit: amountUnit.trim(),
+        })
+        onDone()
+      }
       else {
         const shared = {
           unit: unit.trim(),
@@ -317,10 +341,11 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
         <input type="text" value={label} autoFocus maxLength={60} placeholder="e.g. Stretching" onChange={(e) => setLabel(e.target.value)} style={inputStyle} />
       </label>
 
+      {(typeOptions.length > 1 || custom) && (
       <div style={fieldStyle}>
         <span style={fieldLabel}>What do you want to track?</span>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {TYPES.map((o) => (
+          {TYPES.filter((o) => typeOptions.includes(o.value) || (custom && moreTypes && MORE_TYPES.includes(o.value))).map((o) => (
             <button
               key={o.value} type="button" onClick={() => chooseType(o.value)} aria-pressed={o.value === inputType}
               style={{ ...typeCard, ...(o.value === inputType ? typeCardOn : null) }}
@@ -330,7 +355,13 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
             </button>
           ))}
         </div>
+      {custom && (
+          <button type="button" onClick={() => setMoreTypes((m) => !m)} aria-expanded={moreTypes} style={{ background: 'none', border: 0, padding: 0, color: 'var(--color-text-muted)', fontSize: 'var(--text-xs)', textDecoration: 'underline', cursor: 'pointer', textAlign: 'left', fontFamily: 'var(--font-sans)' }}>
+            {moreTypes ? 'Fewer types' : 'More types: quit, mood, body weight'}
+          </button>
+        )}
       </div>
+      )}
 
       {!special && (
         <div style={fieldStyle}>
@@ -394,6 +425,25 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
         </label>
       )}
 
+      {inputType === 'both' && (
+        <>
+          <label style={fieldStyle}>
+            <span style={fieldLabel}>Sessions per {per}</span>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <input type="number" value={target} min={1} step={1} inputMode="numeric" aria-label={`Sessions per ${per}`} onChange={(e) => setTarget(e.target.value)} style={inputStyle} />
+              <input type="text" value={unit} maxLength={20} placeholder="e.g. sessions" aria-label="What a session is called" onChange={(e) => setUnit(e.target.value)} style={inputStyle} />
+            </div>
+          </label>
+          <label style={fieldStyle}>
+            <span style={fieldLabel}>Total amount per {per}</span>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <input type="number" value={amountTarget} min={0} inputMode="decimal" aria-label={`Total amount per ${per}`} onChange={(e) => setAmountTarget(e.target.value)} style={inputStyle} />
+              <input type="text" value={amountUnit} maxLength={20} placeholder="Unit, e.g. minutes" aria-label="Amount unit" onChange={(e) => setAmountUnit(e.target.value)} style={inputStyle} />
+            </div>
+            <span style={{ ...muted, fontSize: 'var(--text-xs)' }}>Each time you log a session you say how much it was, so every session can be different. The goal is met when both are reached.</span>
+          </label>
+        </>
+      )}
       {inputType === 'counter' && (
         <label style={fieldStyle}>
           <span style={fieldLabel}>Each tap adds</span>
