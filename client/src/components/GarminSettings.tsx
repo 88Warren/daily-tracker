@@ -24,15 +24,16 @@ const when = (iso: string) =>
   new Date(iso.replace(' ', 'T') + 'Z').toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
 function summarise(r: GarminSyncResult): string {
-  if (r.found === 0) return `No runs or walks on Garmin from ${r.start} to ${r.end}.`
+  const days = `${r.steps} ${r.steps === 1 ? 'day' : 'days'} of steps and ${r.sleep} ${r.sleep === 1 ? 'night' : 'nights'} of sleep`
+  const extra = ` ${r.dryRun ? 'Found' : 'Saved'} ${days}.` + (r.wellness_error ? ` Could not get ${r.wellness_error}.` : '')
+  if (r.found === 0) return `No runs or walks on Garmin from ${r.start} to ${r.end}.${extra}`
   const parts = [
     `${r.added} new`,
     `${r.linked} already in the app`,
     ...(r.skipped ? [`${r.skipped} already synced or deleted`] : []),
   ]
-  return `${r.dryRun ? 'Found' : 'Done:'} ${r.found} ${r.found === 1 ? 'run or walk' : 'runs and walks'} from ${r.start} to ${r.end}: ${parts.join(', ')}.`
+  return `${r.dryRun ? 'Found' : 'Done:'} ${r.found} ${r.found === 1 ? 'run or walk' : 'runs and walks'} from ${r.start} to ${r.end}: ${parts.join(', ')}.${extra}`
 }
-
 /** Brings runs and walks from your Garmin watch into the app, using Garmin's free key for your own data. */
 export function GarminSettings() {
   const [status, setStatus] = useState<GarminStatus | null>(null)
@@ -96,7 +97,7 @@ export function GarminSettings() {
     <Card>
       <h2 style={titleStyle}>Garmin</h2>
       <p style={mutedStyle}>
-        Brings your runs and walks from your Garmin watch into the app, so you don't log them by hand. It checks every hour. It uses Garmin's
+        Brings your runs and walks, daily steps and sleep from your Garmin watch into the app, so you don't log them by hand. Steps and sleep show on Today. It checks every hour. It uses Garmin's
         free key for your own data (<a href="https://developer.garmin.com/gc-developer-program/personal/personal-api" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--color-accent-dark)' }}>how to make one</a>).
       </p>
 

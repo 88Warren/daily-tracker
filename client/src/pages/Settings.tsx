@@ -6,6 +6,7 @@ import type { UntrackedGoal } from '../api/goals'
 import { getSettings, updateSettings } from '../api/settings'
 import { NotificationSettings } from '../components/NotificationSettings'
 import { GarminSettings } from '../components/GarminSettings'
+import { AppleHealthSettings } from '../components/AppleHealthSettings'
 import { Link } from 'react-router-dom'
 import { ChevronRight } from 'lucide-react'
 import { useAuth } from '../components/AuthContext'
@@ -202,7 +203,10 @@ export function Settings() {
   const goalsFor = (period: GoalPeriod) => customGoals.filter((g) => g.period === period).map(merged)
   // Only goals that add up amounts can fill in a yearly goal
   const feeders = customGoals.filter((g) => g.period !== 'year' && ['counter', 'toggle', 'value'].includes(g.input_type))
-  const rowsFor = (group: 'day' | 'week' | 'month') => cardsFor(group).map((c) => ({ id: c.id, label: c.label }))
+  // Steps and sleep come from Garmin, which is for the owner's account only
+  const rowsFor = (group: 'day' | 'week' | 'month') => cardsFor(group)
+    .filter((c) => !notOwner || (c.id !== 'day:steps' && c.id !== 'day:sleep'))
+    .map((c) => ({ id: c.id, label: c.label }))
 
   function editGoal(id: number, patch: CustomGoalInput) {
     setCustomEdits((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }))
@@ -554,6 +558,8 @@ export function Settings() {
       <NotificationSettings />
       {/* ── Garmin ── */}
       {!notOwner && <GarminSettings />}
+      {/* ── Apple Health ── */}
+      {!notOwner && <AppleHealthSettings />}
       {/* ── Your data ── */}
       <Card>
         <h2 style={titleStyle}>Your data</h2>

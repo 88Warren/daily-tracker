@@ -439,6 +439,28 @@ function initSchema(db: Database.Database): void {
     CREATE TABLE IF NOT EXISTS ignored_activities (
       external_id TEXT PRIMARY KEY
     );
+    -- Daily steps and last night's sleep from the watch (sleep is filed under the day you woke up)
+    CREATE TABLE IF NOT EXISTS daily_wellness (
+      date           TEXT PRIMARY KEY,
+      steps          INTEGER,
+      step_goal      INTEGER,
+      sleep_minutes  INTEGER,
+      sleep_score    INTEGER,
+      deep_minutes   INTEGER,
+      light_minutes  INTEGER,
+      rem_minutes    INTEGER,
+      awake_minutes  INTEGER,
+      updated_at     TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    -- The token the Health Auto Export app on the iPhone uses to send Apple Health workouts (only its hash is kept)
+    CREATE TABLE IF NOT EXISTS apple_health_connection (
+      id             INTEGER PRIMARY KEY CHECK (id = 1),
+      token_hash     TEXT NOT NULL,
+      last_sync_at   TEXT,
+      last_status    TEXT NOT NULL DEFAULT 'new',   -- new | ok | error
+      last_message   TEXT,
+      updated_at     TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `)
   db.exec(`
     -- Training programmes: a named list of days, each with exercise slots (days stored as JSON)

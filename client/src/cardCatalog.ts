@@ -19,6 +19,8 @@ export const BUILT_IN_CARDS: CatalogCard[] = [
   { id: 'day:weights',  label: 'Weights session',  group: 'day' },
   { id: 'day:run',      label: 'Run',              group: 'day' },
   { id: 'day:walk',     label: 'Walk',             group: 'day' },
+  { id: 'day:steps',    label: 'Steps (Garmin)',   group: 'day' },
+  { id: 'day:sleep',    label: 'Sleep (Garmin)',   group: 'day' },
 
   // Week
   { id: 'week:run_miles',        label: 'Run miles',        group: 'week' },

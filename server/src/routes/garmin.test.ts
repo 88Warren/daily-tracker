@@ -1,7 +1,7 @@
 import request from 'supertest'
 import app from '../index'
 import { getDb } from '../db/database'
-import { toActivity } from '../utils/garmin'
+import { toActivity, toStepsDay, toSleepDay } from '../utils/garmin'
 import { localTime } from '../utils/reminders'
 
 const TOKEN_URL = 'personalapitoken-service/personal-api/personal-api-key/token'
@@ -11,6 +11,7 @@ function clean() {
   db.prepare("DELETE FROM activity_entries WHERE date LIKE '2038-%' OR external_id LIKE 'garmin:T%'").run()
   db.prepare("DELETE FROM ignored_activities WHERE external_id LIKE 'garmin:T%'").run()
   db.prepare('DELETE FROM garmin_connection').run()
+  db.prepare('DELETE FROM daily_wellness').run()
   db.prepare("DELETE FROM app_settings WHERE key = 'timezone'").run()
 }
 beforeEach(() => { clean(); jest.spyOn(console, 'error').mockImplementation(() => {}) })
@@ -195,6 +196,7 @@ describe('syncing', () => {
     let listCalls = 0
     mockGarmin((url) => {
       if (url.includes(TOKEN_URL)) return { text: jwt(86400, 'fresh') }
+      if (!url.includes('activities/search/activities')) return { json: [] }
       listCalls++
       return listCalls === 1 ? { status: 401, json: {} } : { json: [run('T1', 5000, 1500)] }
     })
@@ -231,5 +233,92 @@ describe('syncing', () => {
     for (const days of [0, 400, 1.5, 'x']) {
       expect((await request(app).post('/api/garmin/sync').send({ days })).status).toBe(400)
     }
+  })
+})
+
+describe('toStepsDay and toSleepDay', () => {
+  it('reads steps from the item or from inside "values"', () => {
+    expect(toStepsDay({ calendarDate: '2038-03-02', totalSteps: 8123.4, stepGoal: 10000 })).toEqual({ date: '2038-03-02', steps: 8123, goal: 10000 })
+    expect(toStepsDay({ calendarDate: '2038-03-02', values: { totalSteps: 500, stepGoal: 0 } })).toEqual({ date: '2038-03-02', steps: 500, goal: null })
+    expect(toStepsDay({ calendarDate: '2038-03-02' })).toBeNull()
+    expect(toStepsDay({ totalSteps: 5 })).toBeNull()
+  })
+  it('reads a night of sleep, flat or inside dailySleepDTO, and ignores nights with no sleep', () => {
+    const night = { calendarDate: '2038-03-02', sleepTimeSeconds: 27000, deepSleepSeconds: 5400, lightSleepSeconds: 14400, remSleepSeconds: 5400, awakeSleepSeconds: 1800, sleepScores: { overall: { value: 82 } } }
+    expect(toSleepDay(night)).toEqual({ date: '2038-03-02', minutes: 450, score: 82, deep: 90, light: 240, rem: 90, awake: 30 })
+    expect(toSleepDay({ dailySleepDTO: night })).toMatchObject({ minutes: 450, score: 82 })
+    expect(toSleepDay({ calendarDate: '2038-03-02', sleepTimeSeconds: 0 })).toBeNull()
+    expect(toSleepDay({ calendarDate: '2038-03-02' })).toBeNull()
+    expect(toSleepDay({ calendarDate: '2038-03-02', sleepTimeSeconds: 3600, sleepScores: { overall: { value: 400 } } })?.score).toBeNull()
+  })
+})
+
+describe('syncing steps and sleep', () => {
+  const day = () => today()
+  const stepsBody = (steps: number) => [{ calendarDate: day(), totalSteps: steps, stepGoal: 10000 }]
+  const sleepBody = (seconds: number) => [{ calendarDate: day(), sleepTimeSeconds: seconds, deepSleepSeconds: 3600, lightSleepSeconds: 14400, remSleepSeconds: 5400, sleepScores: { overall: { value: 77 } } }]
+  const handler = (steps: unknown, sleep: unknown): Handler => (url) => {
+    if (url.includes(TOKEN_URL)) return { text: jwt(86400, '1') }
+    if (url.includes('stats/steps/daily')) return { json: steps }
+    if (url.includes('dailySleepSummariesByDate')) return { json: sleep }
+    return { json: [] }
+  }
+  it('saves steps and sleep, and the dashboard endpoint returns them', async () => {
+    await connect()
+    mockGarmin(handler(stepsBody(8123), sleepBody(25200)))
+    const res = await request(app).post('/api/garmin/sync').send({})
+    expect(res.body.result).toMatchObject({ steps: 1, sleep: 1, wellness_error: null })
+    const w = (await request(app).get('/api/wellness').query({ date: day() })).body
+    expect(w).toMatchObject({ has_data: true, steps: 8123, step_goal: 10000, sleep_minutes: 420, sleep_score: 77, deep_minutes: 60, rem_minutes: 90 })
+  })
+  it('updates the same day on the next sync instead of adding a row', async () => {
+    await connect()
+    mockGarmin(handler(stepsBody(3000), sleepBody(25200)))
+    await request(app).post('/api/garmin/sync').send({})
+    jest.restoreAllMocks(); jest.spyOn(console, 'error').mockImplementation(() => {})
+    mockGarmin(handler(stepsBody(9000), []))
+    await request(app).post('/api/garmin/sync').send({})
+    expect(getDb().prepare('SELECT COUNT(*) AS n FROM daily_wellness WHERE date = ?').get(day())).toEqual({ n: 1 })
+    // Steps updated, and the sleep saved earlier is kept when a later sync has none
+    expect(getDb().prepare('SELECT steps, sleep_minutes FROM daily_wellness WHERE date = ?').get(day())).toEqual({ steps: 9000, sleep_minutes: 420 })
+  })
+  it('a preview saves nothing', async () => {
+    await connect()
+    mockGarmin(handler(stepsBody(8123), sleepBody(25200)))
+    const res = await request(app).post('/api/garmin/sync').send({ dryRun: true })
+    expect(res.body.result).toMatchObject({ steps: 1, sleep: 1, dryRun: true })
+    expect(getDb().prepare('SELECT COUNT(*) AS n FROM daily_wellness').get()).toEqual({ n: 0 })
+  })
+  it('still imports runs when steps or sleep fail, and says so', async () => {
+    await connect()
+    mockGarmin((url) => {
+      if (url.includes(TOKEN_URL)) return { text: jwt(86400, '1') }
+      if (url.includes('stats/steps/daily')) return { status: 400, json: {} }
+      if (url.includes('dailySleepSummariesByDate')) return { json: sleepBody(25200) }
+      return { json: [run('T1', 5000, 1500)] }
+    })
+    const res = await request(app).post('/api/garmin/sync').send({})
+    expect(res.status).toBe(200)
+    expect(res.body.result).toMatchObject({ added: 1, steps: 0, sleep: 1 })
+    expect(res.body.result.wellness_error).toMatch(/steps/)
+    expect(res.body.status.last_status).toBe('ok')
+  })
+  it('asks for a long range a week at a time', async () => {
+    await connect()
+    const spy = mockGarmin(handler([], []))
+    await request(app).post('/api/garmin/sync').send({ days: 30 })
+    const stepCalls = spy.mock.calls.filter(([u]) => String(u).includes('stats/steps/daily')).map(([u]) => String(u))
+    expect(stepCalls.length).toBe(4)
+    for (const u of stepCalls) {
+      const [, from, to] = /daily\/(\d{4}-\d{2}-\d{2})\/(\d{4}-\d{2}-\d{2})/.exec(u) as RegExpExecArray
+      expect((Date.parse(to) - Date.parse(from)) / 86400000).toBeLessThanOrEqual(7)
+    }
+  })
+})
+
+describe('GET /api/wellness', () => {
+  it('says there is no data until something has synced, and checks the date', async () => {
+    expect((await request(app).get('/api/wellness').query({ date: '2038-01-01' })).body).toMatchObject({ has_data: false, steps: null, sleep_minutes: null })
+    expect((await request(app).get('/api/wellness').query({ date: 'today' })).status).toBe(400)
   })
 })

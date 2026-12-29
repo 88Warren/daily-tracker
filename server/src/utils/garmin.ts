@@ -176,25 +176,156 @@ export function toActivity(raw: Record<string, unknown>, timeZone: string): Garm
   }
 }
 
+/** One GET with the access token. A 401 may just be an expired token, so a new one is tried once. */
+async function getJson(c: Connection, url: string): Promise<unknown> {
+  const get = async (force: boolean) => request(url, { headers: { Authorization: `Bearer ${await tokenFor(c, force)}` } })
+  let res = await get(false)
+  if (res.status === 401) res = await get(true)
+  if (res.status === 401 || res.status === 403) throw new GarminAuthError('Garmin did not accept the key')
+  if (res.status === 429) throw new GarminError('Garmin is limiting requests. It will try again later.')
+  if (!res.ok) throw new GarminError(`Garmin returned ${res.status}`)
+  const text = (await res.text().catch(() => '')).trim()
+  if (!text) return []
+  try { return JSON.parse(text) } catch { throw new GarminError('Garmin sent something the app could not read') }
+}
+
 async function listActivities(c: Connection, startDate: string, endDate: string): Promise<Array<Record<string, unknown>>> {
-  let token = await tokenFor(c)
   const all: Array<Record<string, unknown>> = []
   for (let page = 0; page < MAX_PAGES; page++) {
     const url = `${BASE}${LIST_PATH}?start=${page * PAGE_SIZE}&limit=${PAGE_SIZE}&startDate=${startDate}&endDate=${endDate}`
-    let res = await request(url, { headers: { Authorization: `Bearer ${token}` } })
-    if (res.status === 401) {
-      // The token may simply have expired: get a new one once, then give up
-      token = await tokenFor(c, true)
-      res = await request(url, { headers: { Authorization: `Bearer ${token}` } })
-    }
-    if (res.status === 401 || res.status === 403) throw new GarminAuthError('Garmin did not accept the key')
-    if (res.status === 429) throw new GarminError('Garmin is limiting requests. It will try again later.')
-    if (!res.ok) throw new GarminError(`Garmin returned ${res.status}`)
-    const batch = activitiesIn(await res.json())
+    const batch = activitiesIn(await getJson(c, url))
     all.push(...batch)
     if (batch.length < PAGE_SIZE) break
   }
   return all
+}
+
+// ── Steps and sleep ───────────────────────────────────────────────────────────
+
+// Garmin limits one steps request to 28 days and one sleep request to 31, and a long window can come back
+// as an empty 400, so both are asked for a week at a time.
+const STEPS_PATH = '/usersummary-service/stats/steps/daily'
+const SLEEP_PATH = '/sleep-service/sleep/dailySleepSummariesByDate'
+const CHUNK_DAYS = 7
+const CHUNK_PAUSE_MS = 300
+
+export interface StepsDay { date: string; steps: number; goal: number | null }
+export interface SleepDay {
+  date: string
+  minutes: number
+  score: number | null
+  deep: number | null
+  light: number | null
+  rem: number | null
+  awake: number | null
+}
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}/
+const firstNum = (...vs: unknown[]): number | null => {
+  for (const v of vs) { const n = num(v); if (n !== null) return n }
+  return null
+}
+const minutesOf = (seconds: number | null): number | null => (seconds === null ? null : Math.round(seconds / 60))
+
+/** A list from a response, bare or wrapped under one of these keys. */
+function listIn(body: unknown, keys: string[]): unknown[] {
+  if (Array.isArray(body)) return body
+  if (body && typeof body === 'object') {
+    for (const key of keys) {
+      const v = (body as Record<string, unknown>)[key]
+      if (Array.isArray(v)) return v
+    }
+  }
+  throw new GarminError('Garmin sent steps or sleep in a shape the app does not recognise')
+}
+
+/** One day of steps, whether the fields sit on the item or inside "values". Null if it has no date or count. */
+export function toStepsDay(raw: unknown): StepsDay | null {
+  const item = obj(raw)
+  const values = obj(item.values)
+  const date = [item.calendarDate, values.calendarDate].find((d): d is string => typeof d === 'string' && DATE_RE.test(d))
+  const steps = firstNum(item.totalSteps, values.totalSteps)
+  if (!date || steps === null || steps < 0) return null
+  const goal = firstNum(item.stepGoal, values.stepGoal)
+  return { date: date.slice(0, 10), steps: Math.round(steps), goal: goal !== null && goal > 0 ? Math.round(goal) : null }
+}
+
+/** One night of sleep, filed under the day you woke up. Null if there is no date or no sleep time (not zero: nothing recorded). */
+export function toSleepDay(raw: unknown): SleepDay | null {
+  const item = obj(raw)
+  const inner = obj(item.dailySleepDTO)
+  const d = Object.keys(inner).length ? inner : item
+  const date = [d.calendarDate, item.calendarDate].find((x): x is string => typeof x === 'string' && DATE_RE.test(x))
+  const deep = num(d.deepSleepSeconds), light = num(d.lightSleepSeconds), rem = num(d.remSleepSeconds), awake = num(d.awakeSleepSeconds)
+  const total = firstNum(d.sleepTimeSeconds) ?? (deep !== null || light !== null || rem !== null ? (deep ?? 0) + (light ?? 0) + (rem ?? 0) : null)
+  if (!date || total === null || total <= 0) return null
+  const score = firstNum(obj(obj(d.sleepScores).overall).value, d.sleepScore, obj(d.sleepScores).overall)
+  return {
+    date: date.slice(0, 10),
+    minutes: Math.round(total / 60),
+    score: score !== null && score >= 0 && score <= 100 ? Math.round(score) : null,
+    deep: minutesOf(deep), light: minutesOf(light), rem: minutesOf(rem), awake: minutesOf(awake),
+  }
+}
+
+export interface WellnessResult {
+  /** Days of steps and nights of sleep found (and saved, unless it was a preview). */
+  steps: number
+  sleep: number
+  /** Set when steps or sleep could not be fetched. Runs and walks are not affected. */
+  error: string | null
+}
+
+const addDays = (day: string, n: number) => {
+  const d = new Date(day + 'T12:00:00Z')
+  d.setUTCDate(d.getUTCDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+/** Brings daily steps and sleep in for the days from start to end. A failure other than the key being refused is reported, not thrown. */
+async function syncWellness(c: Connection, start: string, end: string, dryRun: boolean): Promise<WellnessResult> {
+  const db = getDb()
+  const result: WellnessResult = { steps: 0, sleep: 0, error: null }
+  const saveSteps = db.prepare(`
+    INSERT INTO daily_wellness (date, steps, step_goal) VALUES (?, ?, ?)
+    ON CONFLICT(date) DO UPDATE SET steps = excluded.steps, step_goal = COALESCE(excluded.step_goal, step_goal), updated_at = datetime('now')
+  `)
+  const saveSleep = db.prepare(`
+    INSERT INTO daily_wellness (date, sleep_minutes, sleep_score, deep_minutes, light_minutes, rem_minutes, awake_minutes) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(date) DO UPDATE SET sleep_minutes = excluded.sleep_minutes, sleep_score = excluded.sleep_score, deep_minutes = excluded.deep_minutes,
+      light_minutes = excluded.light_minutes, rem_minutes = excluded.rem_minutes, awake_minutes = excluded.awake_minutes, updated_at = datetime('now')
+  `)
+  const problems: string[] = []
+  let first = true
+  for (let from = start; from <= end; from = addDays(from, CHUNK_DAYS + 1)) {
+    const to = addDays(from, CHUNK_DAYS) < end ? addDays(from, CHUNK_DAYS) : end
+    if (!first) await sleep(CHUNK_PAUSE_MS)
+    first = false
+    try {
+      const body = await getJson(c, `${BASE}${STEPS_PATH}/${from}/${to}`)
+      const days = listIn(body, ['dailySteps', 'steps', 'items', 'data', 'results']).map(toStepsDay)
+        .filter((d): d is StepsDay => d !== null && d.date >= start && d.date <= end)
+      for (const d of days) if (!dryRun) saveSteps.run(d.date, d.steps, d.goal)
+      result.steps += days.length
+    } catch (e) {
+      if (e instanceof GarminAuthError) throw e
+      problems.push(`steps: ${e instanceof Error ? e.message : 'failed'}`)
+    }
+    try {
+      const body = await getJson(c, `${BASE}${SLEEP_PATH}?startDate=${from}&endDate=${to}`)
+      const nights = listIn(body, ['dailySleepSummaries', 'sleepSummaries', 'dailySleepDTOs', 'sleep', 'items', 'data', 'results']).map(toSleepDay)
+        .filter((d): d is SleepDay => d !== null && d.date >= start && d.date <= end)
+      for (const n of nights) if (!dryRun) saveSleep.run(n.date, n.minutes, n.score, n.deep, n.light, n.rem, n.awake)
+      result.sleep += nights.length
+    } catch (e) {
+      if (e instanceof GarminAuthError) throw e
+      problems.push(`sleep: ${e instanceof Error ? e.message : 'failed'}`)
+    }
+  }
+  if (problems.length) result.error = Array.from(new Set(problems)).join('; ')
+  return result
 }
 
 // ── Syncing ───────────────────────────────────────────────────────────────────
@@ -210,12 +341,11 @@ export interface SyncResult {
   /** Already synced before, or deleted in the app. */
   skipped: number
   dryRun: boolean
-}
-
-const addDays = (day: string, n: number) => {
-  const d = new Date(day + 'T12:00:00Z')
-  d.setUTCDate(d.getUTCDate() + n)
-  return d.toISOString().slice(0, 10)
+  /** Days of steps and nights of sleep found in the same window. */
+  steps: number
+  sleep: number
+  /** Why steps or sleep could not be fetched, if they could not. Runs and walks still went in. */
+  wellness_error: string | null
 }
 
 /** Distances typed in or imported from other apps are rounded, so match within a small margin. */
@@ -248,11 +378,12 @@ export async function syncGarmin(opts: { days?: number; dryRun?: boolean } = {})
 
   const known = db.prepare('SELECT 1 FROM activity_entries WHERE external_id = ?')
   const ignored = db.prepare('SELECT 1 FROM ignored_activities WHERE external_id = ?')
-  const candidates = db.prepare("SELECT id, km, minutes FROM activity_entries WHERE date = ? AND type = ? AND external_id IS NULL")
+  // Also match a run that came in from Apple Health, so a watch and a phone do not add it twice
+  const candidates = db.prepare("SELECT id, km, minutes FROM activity_entries WHERE date = ? AND type = ? AND (external_id IS NULL OR external_id LIKE 'apple:%')")
   const link = db.prepare('UPDATE activity_entries SET external_id = ?, minutes = CASE WHEN minutes > 0 THEN minutes ELSE ? END WHERE id = ?')
   const insert = db.prepare("INSERT INTO activity_entries (date, type, km, minutes, source, external_id) VALUES (?, ?, ?, ?, 'garmin', ?)")
 
-  const result: SyncResult = { start, end, found: activities.length, added: 0, linked: 0, skipped: 0, dryRun: !!opts.dryRun }
+  const result: SyncResult = { start, end, found: activities.length, added: 0, linked: 0, skipped: 0, dryRun: !!opts.dryRun, steps: 0, sleep: 0, wellness_error: null }
   const claimed = new Set<number>()
   const apply = db.transaction(() => {
     for (const a of activities) {
@@ -272,8 +403,19 @@ export async function syncGarmin(opts: { days?: number; dryRun?: boolean } = {})
   })
   apply()
 
+  try {
+    const w = await syncWellness(c, start, end, !!opts.dryRun)
+    result.steps = w.steps
+    result.sleep = w.sleep
+    result.wellness_error = w.error
+  } catch (e) {
+    if (!opts.dryRun) recordFailure(e)
+    throw e
+  }
+
   if (!opts.dryRun) {
-    const message = `Added ${result.added}, linked ${result.linked} already in the app, skipped ${result.skipped}.`
+    const message = `Added ${result.added}, linked ${result.linked} already in the app, skipped ${result.skipped}. Steps for ${result.steps} days, sleep for ${result.sleep} nights.`
+      + (result.wellness_error ? ` Could not get ${result.wellness_error}.` : '')
     db.prepare("UPDATE garmin_connection SET last_sync_at = datetime('now'), last_status = 'ok', last_message = ? WHERE id = 1").run(message)
   }
   return result

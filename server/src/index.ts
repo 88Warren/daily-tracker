@@ -31,6 +31,8 @@ import { startBackupSchedule } from './utils/backup'
 import notificationsRouter from './routes/notifications'
 import reviewRouter from './routes/review'
 import garminRouter from './routes/garmin'
+import wellnessRouter from './routes/wellness'
+import appleHealthRouter, { ingestRouter as appleHealthIngestRouter } from './routes/appleHealth'
 import { startGarminSchedule } from './utils/garmin'
 import { startReminderSchedule } from './utils/push'
 
@@ -82,6 +84,8 @@ if (IS_PROD) {
 
 // ── API routes ────────────────────────────────────────────────────────────────
 app.use('/api/auth',        authRouter)
+// The iPhone app sends Apple Health workouts here with its own token, not a sign-in cookie
+app.use('/api/apple-health', appleHealthIngestRouter)
 // Everything below needs a signed-in user when AUTH_ENABLED=true
 app.use('/api',             requireUser)
 app.use('/api/logs',        logsRouter)
@@ -109,6 +113,8 @@ app.use('/api/barcode',     barcodeRouter)
 app.use('/api/notifications', notificationsRouter)
 app.use('/api/review',      reviewRouter)
 app.use('/api/garmin',      ownerOnly, garminRouter)
+app.use('/api/wellness',    wellnessRouter)
+app.use('/api/apple-health', ownerOnly, appleHealthRouter)
 
 // ── SPA fallback (production) ─────────────────────────────────────────────────
 if (IS_PROD) {

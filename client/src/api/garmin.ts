@@ -17,6 +17,9 @@ export interface GarminSyncResult {
   linked: number
   skipped: number
   dryRun: boolean
+  steps: number
+  sleep: number
+  wellness_error: string | null
 }
 
 export async function getGarminStatus(): Promise<GarminStatus> {

@@ -97,11 +97,21 @@ Settings > Garmin brings runs and walks from your Garmin watch into the app, usi
 - **Preview and import:** pick how far back to look, preview what would change, then import. After that the app checks every hour and picks up anything from the last 7 days.
 - **No duplicates:** each activity keeps its Garmin id. A run or walk already in the app on the same day with about the same distance (from the CSV import or typed in) is linked to the Garmin activity instead of added again, and only a missing time is filled in. An activity you delete in the app stays deleted.
 - **Only runs and walks** are brought in, with distance and time. Other sports are ignored.
+- **Steps and sleep** come in with every sync (same key, same hourly check, looking back the same number of days). Steps are the daily total with Garmin's step goal; sleep is the night's total time, score, and deep and REM time, filed under the day you woke up. Garmin limits how far one request can reach, so the app asks a week at a time. Both show as cards on Today (hide them in Settings) once something has synced. If steps or sleep can't be fetched, runs and walks still import and the message says which failed.
+- **Today's steps** are whatever Garmin has at the last sync, so they lag behind your watch until the watch has synced to the phone and the hourly check has run.
 - **When the key expires** (Garmin emails you about a week before), the sync stops and Settings says so. You also get a notification once a day while it is stuck. Make a new key and paste it in; nothing already imported is touched.
-- **Check it first:** Garmin's response fields could not be checked against a real account when this was built, so use Preview on the first connection and compare it with Garmin Connect before importing.
+- **Check it first:** Garmin's response fields could not be checked against a real account when this was built (this includes steps and sleep), so use Preview on the first connection and compare it with Garmin Connect before importing.
 
 ---
 
+## Apple Health
+Settings > Apple Health brings runs and walks from your Apple Watch or iPhone into the app. Apple Health has no online API and the data stays on the phone, so a web app cannot read it. The [Health Auto Export](https://help.healthyapps.dev/en/health-auto-export/automations/rest-api/) iPhone app reads it and sends workouts to the server.
+- **Connect:** in Settings > Apple Health make a token (shown once; only a hash is kept). In Health Auto Export create an automation with REST API, JSON, Data Type Workouts and Export Version 2. Set the URL to `https://<your address>/api/apple-health/ingest` and add the header `Authorization: Bearer <token>`. Turn off Include Route Data and Include Workout Metrics to keep requests small (the server accepts up to 2 MB). Tap Run Now to test, and use Manual Upload in the app for older runs.
+- **The phone sends, the server doesn't fetch:** runs arrive only when the phone is unlocked and Health Auto Export is allowed to refresh in the background, so they can be late. Its automations may need a paid upgrade.
+- **Same rules as Garmin:** only runs and walks with a distance are used. A run already in the app on the same day with about the same distance is linked, not added again, and a deleted activity stays deleted. A run already in from Garmin is skipped, and a Garmin sync links to a run that came from Apple Health, so a watch and a phone do not add it twice.
+- **Owner's account only,** like Garmin. The token is the only thing protecting the ingest address, so make a new one if it leaks. A new token replaces the old one.
+- **Not checked on a real phone:** the request format comes from Health Auto Export's documentation. Run Now, then read the message under Settings > Apple Health.
+---
 ## Notifications
 
 The app can send push notifications to your phone to remind you to log things. Each reminder is sent once a day at its time, and only if that thing is not already logged:

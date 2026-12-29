@@ -5,6 +5,7 @@ import { useDailyHabits, habitItems } from '../components/DailyHabits'
 import { useFoodTotals, foodItems } from '../components/FoodSummary'
 import { useActivities, activityItems } from '../components/ActivityLog'
 import { useCustomGoals, customDayItems } from '../components/CustomGoals'
+import { useWellness, wellnessItems } from '../components/WellnessCards'
 import { AlcoholLog } from '../components/AlcoholLog'
 import { SettingsButton } from '../components/SettingsButton'
 import { PeriodButtons } from '../components/PeriodButtons'
@@ -36,6 +37,7 @@ export function Dashboard() {
   const food = useFoodTotals(today)
   const activities = useActivities(today)
   const custom = useCustomGoals()
+  const wellness = useWellness(today)
 
   // The default order; the saved layout (if any) takes over from here
   const habit = habitItems(habits)
@@ -45,6 +47,7 @@ export function Dashboard() {
     { id: 'day:alcohol', node: <AlcoholLog date={today} onChange={() => { food.reload() }} /> },
     ...habit.filter((i) => i.id === 'day:weights'),
     ...activityItems(activities),
+    ...wellnessItems(wellness),
     ...customDayItems(custom),
   ]
 
