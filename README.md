@@ -64,18 +64,24 @@ Sign-in uses Google or a passkey (fingerprint, face or device PIN). No passwords
 - **Profile:** `/profile` shows your email, with Change email (sign in with the new Google account to prove it is yours; your data stays with your profile), fingerprint sign-in, and Sign out. The owner also manages the list of who can register there. Garmin is for the owner's account only.
 - **Try it locally:** run `npm run dev:login`. It starts the app with sign-in on, a throwaway database in `data/login-test` (your real data is not touched) and a "sign in as any email" box on the login page. Use `owner@test.local` to see the owner view and any other address to see a blank account. Delete `data/login-test` to start again.
 - **Setup:** in the Google Cloud console, add `<APP_ORIGIN>/api/auth/google/callback` to the OAuth client's redirect URIs, then set the variables in `server/.env.example`. With sign-in on, basic auth is no longer used.
-- **Not yet per user:** the daily automatic backup and the Garmin schedule run for the owner only. Other users can back up by hand. Push reminders run for every account (see below).
+- **Per user:** the daily automatic backup covers every account (see Backups). The Garmin schedule is for the owner only. Push reminders run for every account (see below).
 - **Goal types and reminders:** a goal can be a count, yes/no or amount, either to reach or to stay under ("less coffee"), or a quit goal (days since you stopped, with your best run), a mood (1 to 5 a day) or body weight (follows the weight you log, so it also feeds History). Any goal can have a reminder at a time you choose, on chosen weekdays (daily and weekly goals) or a day of the month. A weekly goal can be broken down into a daily goal, and a monthly goal into weekly and daily ones: you log the shortest goal and the longer ones add it up. Reminders are skipped once the goal is done, and arrive on devices with notifications turned on in Settings. The built-in reminders (press-ups, food, water...) stay with the original account.
 
 ## Backups
 
-While the server runs it copies the whole database to `backups/tracker-backup.db` inside the database folder (`/data/backups` in Docker) once a day, and 10 seconds after start-up if there is no backup or it is over a day old. Each backup is built in a temporary file, checked with SQLite's integrity check, then moved over the old one, so there is only ever one backup file and a failed run leaves the last good one in place. It is about the size of the database, under 1 MB at the moment.
+While the server runs it backs up each database once a day, and 10 seconds after start-up for any that has no backup or one over a day old. Each goes to its own file inside the database folder (`/data/backups` in Docker):
+
+- the owner's `tracker.db` to `backups/tracker-backup.db`
+- each other user's `users/<id>.db` to `backups/users/<id>/tracker-backup.db`
+- the accounts database `auth.db` (emails, Google ids, passkeys and sessions) to `backups/auth-backup.db`, once sign-in has created it
+
+They run one after another, and a failed one is logged without stopping the rest. Each backup is built in a temporary file, checked with SQLite's integrity check, then moved over the old one, so there is only ever one backup file and a failed run leaves the last good one in place. It is about the size of the database, under 1 MB at the moment.
 
 Settings > Backup shows when it last ran, can back up straight away, and downloads the backup as a `.db` file.
 
 The backup sits on the same volume as the database. It protects against bad data and corruption, not against losing the server, so download a copy now and then and keep it somewhere else.
 
-To restore: stop the app, copy the backup file over `tracker.db`, delete `tracker.db-wal` and `tracker.db-shm` if they exist, then start the app.
+To restore: stop the app, copy the backup file over the database it came from (`tracker.db`, `users/<id>.db` or `auth.db`), delete that database's `-wal` and `-shm` files if they exist, then start the app. Each user sees and downloads only their own backup in Settings > Backup.
 
 ---
 
