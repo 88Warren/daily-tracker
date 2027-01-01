@@ -528,7 +528,8 @@ function specialCard(g: CustomGoal, c: CustomGoalsState): CardItem | null {
     return { id: customId(g), node: <MoodCard goal={g} pending={c.pending.has(g.id)} onLog={(v) => c.log(g.id, { value: v })} /> }
   }
   if (g.input_type === 'quit') return { id: customId(g), node: <QuitCard goal={g} onReset={() => c.reset(g.id)} /> }
-  if (g.input_type === 'weight') return { id: customId(g), node: <WeightCard goal={g} onLog={c.logWeight} /> }
+  // Full width: the stone and pound boxes and Save do not fit side by side in half a row
+  if (g.input_type === 'weight') return { id: customId(g), size: 'full', node: <WeightCard goal={g} onLog={c.logWeight} /> }
   return null
 }
 
