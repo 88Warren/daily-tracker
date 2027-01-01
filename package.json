@@ -13,7 +13,7 @@
     "dev:login": "AUTH_ENABLED=true DEV_LOGIN=true OWNER_EMAIL=owner@test.local APP_ORIGIN=http://localhost:3000 DB_PATH=\"$PWD/data/login-test\" npm run dev"
   },
   "devDependencies": {
-    "concurrently": "^10.0.7",
+    "concurrently": "^10.1.0",
     "cross-spawn": "7.1.2"
   },
   "overrides": {
