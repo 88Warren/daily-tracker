@@ -161,14 +161,18 @@ describe('syncing', () => {
       { activityId: 'T31', activityName: 'Spin class', activityType: { typeKey: 'indoor_cycling' }, duration: 2700, averageHR: 141.6, maxHR: 172, startTimeLocal: `${today()} 18:00:00` },
       { activityId: 'T32', activityType: { typeKey: 'hiit' }, duration: 1200, startTimeLocal: `${today()} 07:00:00` },
       { activityId: 'T33', activityType: { typeKey: 'strength_training' }, duration: 3000, startTimeLocal: `${today()} 12:00:00` },
+      { activityId: 'T35', activityName: 'Ice Skating', activityType: { typeKey: 'ice_skating' }, duration: 5400, startTimeLocal: `${today()} 14:00:00` },
+      { activityId: 'T36', activityType: { typeKey: 'other' }, duration: 1500, startTimeLocal: `${today()} 09:00:00` },
       run('T34', 5000, 1500),
     ] }))
     const res = await request(app).post('/api/garmin/sync').send({})
-    expect(res.body.result).toMatchObject({ found: 1, added: 1, sessions: { found: 2, added: 2, linked: 0, skipped: 0 } })
+    expect(res.body.result).toMatchObject({ found: 1, added: 1, sessions: { found: 4, added: 4, linked: 0, skipped: 0 } })
     const rows = getDb().prepare("SELECT kind, name, minutes, avg_hr, max_hr, source FROM workout_sessions WHERE external_id LIKE 'garmin:T%' ORDER BY kind").all()
     expect(rows).toEqual([
       { kind: 'cycle', name: 'Spin class', minutes: 45, avg_hr: 142, max_hr: 172, source: 'garmin' },
       { kind: 'hiit', name: 'Hiit', minutes: 20, avg_hr: null, max_hr: null, source: 'garmin' },
+      { kind: 'other', name: 'Ice Skating', minutes: 90, avg_hr: null, max_hr: null, source: 'garmin' },
+      { kind: 'other', name: 'Other', minutes: 25, avg_hr: null, max_hr: null, source: 'garmin' },
     ])
   })
   it('does not count a class twice when the phone already sent it, and ties one you typed in to the watch', async () => {

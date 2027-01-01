@@ -61,7 +61,7 @@ export function AppleHealthSettings() {
     <Card>
       <h2 style={titleStyle}>Apple Health</h2>
       <p style={mutedStyle}>
-        Brings runs and walks, plus classes, HIIT, yoga, cycling and other workouts with their length and heart rate, from Apple Health (your Apple Watch or iPhone) into the app. Strength training is left out, because you log weights in the Workout page. Apple Health can't be read from a web app, so the
+        Brings runs and walks, plus HIIT, classes and any other workout with its length and heart rate, from Apple Health (your Apple Watch or iPhone) into the app. Strength training is left out, because you log weights in the Workout page. Apple Health can't be read from a web app, so the
         Health Auto Export app on your iPhone reads it and sends the workouts here.
       </p>
       {loadError ? (

@@ -74,6 +74,7 @@ describe('toSession', () => {
     expect(toSession({ id: 'S2', name: 'Yoga', start: '2038-03-02 07:00:00 +0000', duration: 2700, heartRate: { avg: { qty: 90 }, max: { qty: 120 } } }))
       .toMatchObject({ kind: 'yoga', minutes: 45, avgHr: 90, maxHr: 120 })
     expect(toSession({ id: 'S3', name: 'Mixed Cardio', start: '2038-03-02 07:00:00 +0000', duration: 600 })).toMatchObject({ kind: 'other', avgHr: null })
+    expect(toSession({ id: 'S4', name: 'Ice Skating', start: '2038-03-02 07:00:00 +0000', duration: 3600 })).toMatchObject({ kind: 'other', name: 'Ice Skating', minutes: 60 })
     for (const name of ['Running', 'Outdoor Walk', 'Traditional Strength Training', 'Functional Strength Training', 'Cooldown']) {
       expect(toSession({ id: 'x', name, start: '2038-03-02 07:00:00 +0000', duration: 600 })).toBeNull()
     }

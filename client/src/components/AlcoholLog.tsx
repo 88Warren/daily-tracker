@@ -154,11 +154,11 @@ created_at: new Date().toISOString(),
 
         {/* Buttons */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 'auto', paddingTop: 10 }}>
-          <button onClick={() => setModalOpen(true)} disabled={saving} style={{ ...btnGold, opacity: saving ? 0.6 : 1 }}>
+          <button onClick={() => setModalOpen(true)} disabled={saving} style={{ ...btnGold, ...narrowButton, opacity: saving ? 0.6 : 1 }}>
             Drink
           </button>
-          <button onClick={handleDrinkFreeToggle} disabled={saving} style={{ ...(drinkFree ? btnGoldOutlineActive : btnGoldOutline), opacity: saving ? 0.6 : 1 }}>
-            DFD{drinkFree ? ' ✓' : ''}
+          <button onClick={handleDrinkFreeToggle} disabled={saving} aria-pressed={drinkFree} style={{ ...(drinkFree ? btnGoldOutlineActive : btnGoldOutline), ...narrowButton, opacity: saving ? 0.6 : 1 }}>
+            <DfdLabel on={drinkFree} />
           </button>
         </div>
       </Card>
@@ -170,6 +170,21 @@ created_at: new Date().toISOString(),
   )
 }
 
+/** The buttons sit side by side in a half-width card, so on a small phone the text has to be a little smaller to fit. */
+export const narrowButton: React.CSSProperties = { fontSize: 'var(--text-sm)', padding: '12px 2px' }
+/** "DFD" (drink-free day), with a tick in front once the day is marked. The tick is drawn, not a font character, so every phone shows it. */
+export function DfdLabel({ on }: { on: boolean }) {
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+      {on && (
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" style={{ flexShrink: 0 }}>
+          <path d="M2.5 7.5l3 3 6-7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      )}
+      DFD
+    </span>
+  )
+}
 // ── Add drink form (inside Modal) ─────────────────────────────────────────────
 
 const MAX_QUANTITY = 20

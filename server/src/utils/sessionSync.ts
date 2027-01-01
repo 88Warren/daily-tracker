@@ -15,22 +15,24 @@ export interface SessionSyncResult { added: number; linked: number; skipped: num
 
 /**
  * Strength training is left out: a weights day is logged in the workout builder, so bringing in the
- * watch's copy as well would count it as two workouts.
+ * watch's copy as well would count it as two workouts. So are things that are not a workout, like a
+ * cooldown or meditation. Anything else comes in, as "other" when it is not one of the kinds below
+ * (ice skating, golf, a hike, Garmin's own "Other").
  */
+const SKIP = /strength|weight|lifting|resistance|cooldown|warm.?up|meditat|breath|mindful|transition|multi.?sport|preparation/
 const KINDS: Array<[RegExp, SyncedSession['kind']]> = [
   [/high.?intensity|hiit|interval/, 'hiit'],
   [/yoga/, 'yoga'],
   [/pilates|barre/, 'pilates'],
   [/swim/, 'swim'],
   [/cycl|bik|spin|ride/, 'cycle'],
-  [/cardio|cross.?training|core|dance|box|elliptical|row|stair|jump|step|aerobic|fitness|bootcamp|circuit|kickbox|martial/, 'other'],
 ]
 /** What kind of session a watch or Health workout name is, or null for anything that should not be imported. */
 export function kindFor(name: string): SyncedSession['kind'] | null {
   const n = name.toLowerCase().replace(/[_-]/g, ' ')
-  if (/strength|weight|lifting|resistance/.test(n)) return null
+  if (SKIP.test(n)) return null
   for (const [re, kind] of KINDS) if (re.test(n)) return kind
-  return null
+  return 'other'
 }
 
 const roundMinutes = (m: number) => Math.round(m * 10) / 10

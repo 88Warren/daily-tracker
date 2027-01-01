@@ -3,7 +3,7 @@ import { addDays, format } from 'date-fns'
 import { Card } from './Card'
 import { Modal } from './Modal'
 import { ProgressBar } from './ProgressBar'
-import { AddDrinkForm, calcUnits } from './AlcoholLog'
+import { AddDrinkForm, DfdLabel, calcUnits, narrowButton } from './AlcoholLog'
 import { addDrink, deleteDrink, getDrinkWeek } from '../api/drinks'
 import { upsertLog } from '../api/logs'
 import { btnGold, btnGoldOutline, btnGoldOutlineActive, cardTitle } from '../styles/buttons'
@@ -302,14 +302,15 @@ function DayDetail({ day, busy, actionError, weekUnits, onDelete, onAdd, onDrink
       )}
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, paddingTop: 4 }}>
-        <button onClick={onAdd} disabled={busy} style={{ ...btnGold, opacity: busy ? 0.6 : 1 }}>Drink</button>
+        <button onClick={onAdd} disabled={busy} style={{ ...btnGold, ...narrowButton, opacity: busy ? 0.6 : 1 }}>Drink</button>
         <button
           onClick={onDrinkFree}
           disabled={busy || hasDrinks}
           title={hasDrinks ? 'Remove the drinks first' : undefined}
-          style={{ ...(day.drink_free ? btnGoldOutlineActive : btnGoldOutline), opacity: busy || hasDrinks ? 0.5 : 1 }}
+          aria-pressed={day.drink_free}
+          style={{ ...(day.drink_free ? btnGoldOutlineActive : btnGoldOutline), ...narrowButton, opacity: busy || hasDrinks ? 0.5 : 1 }}
         >
-          DFD{day.drink_free ? ' ✓' : ''}
+          <DfdLabel on={day.drink_free} />
         </button>
       </div>
     </>

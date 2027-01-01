@@ -98,7 +98,7 @@ export function GarminSettings() {
     <Card>
       <h2 style={titleStyle}>Garmin</h2>
       <p style={mutedStyle}>
-        Brings your runs and walks, classes, HIIT, yoga and cycling, daily steps and sleep from your Garmin watch into the app, so you don't log them by hand. Steps and sleep show on Today. It checks every hour. It uses Garmin's
+        Brings your runs and walks, HIIT, classes and any other workout (not weights), daily steps and sleep from your Garmin watch into the app, so you don't log them by hand. Steps and sleep show on Today. It checks every hour. It uses Garmin's
         free key for your own data (<a href="https://developer.garmin.com/gc-developer-program/personal/personal-api" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--color-accent-dark)' }}>how to make one</a>).
       </p>
 
