@@ -309,7 +309,8 @@ router.get('/weekly', (req: Request, res: Response) => {
   const db = getDb()
   const weekParam = req.query.week as string | undefined
   const { start, end } = getISOWeekBounds(weekParam)
-  const year = new Date(start).getFullYear()
+  // A week that runs over New Year uses the new year's targets, which is where they are saved from 1 January
+  const year = Number(end.slice(0, 4))
   ensureTargets(db, year)
 
   const targets = db

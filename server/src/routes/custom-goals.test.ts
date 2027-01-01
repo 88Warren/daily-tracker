@@ -1,6 +1,9 @@
 import request from 'supertest'
 import app from '../index'
 import { getDb } from '../db/database'
+import { seedTargetsForYear } from './testHelpers'
+
+beforeAll(() => seedTargetsForYear(2026))
 
 const DATE = '2026-03-11' // a Wednesday; its ISO week is 2026-03-09 to 2026-03-15
 

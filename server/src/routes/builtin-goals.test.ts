@@ -42,7 +42,7 @@ describe('/api/builtin-goals', () => {
     expect(hidden).not.toContain('day:run')
     expect(hidden).not.toContain('week:run_miles')
     expect(hidden).toContain('day:calories') // others stay off
-    const weekly = await request(app).get('/api/goals/weekly')
+    const weekly = await request(app).get(`/api/goals/weekly?week=${year}-W10`)
     expect(weekly.body.goals.find((g: { goal_key: string }) => g.goal_key === 'run_miles').target).toBe(8)
     const yearly = await request(app).get(`/api/goals/yearly?year=${year}`)
     expect(yearly.body.goals.find((g: { goal_key: string }) => g.goal_key === 'running_miles').target).toBe(300)

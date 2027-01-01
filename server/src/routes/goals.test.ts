@@ -1,6 +1,9 @@
 import request from 'supertest'
 import app from '../index'
 import { getDb } from '../db/database'
+import { seedTargetsForYear } from './testHelpers'
+
+beforeAll(() => seedTargetsForYear(2026))
 
 afterAll(() => {
   const db = getDb()
@@ -33,6 +36,20 @@ describe('GET /api/goals/weekly', () => {
   })
 })
 
+describe('GET /api/goals/weekly over New Year', () => {
+  it("uses the new year's targets for a week that crosses 31 December", async () => {
+    const db = getDb()
+    // 2032-W53 runs from 27 Dec 2032 to 2 Jan 2033
+    db.prepare("INSERT INTO weekly_goal_targets (year, goal_key, target, label, unit) VALUES (2033, 'run_miles', 42, 'Run Miles', 'miles')").run()
+    try {
+      const res = await request(app).get('/api/goals/weekly?week=2032-W53')
+      expect(res.body.week_end).toBe('2033-01-02')
+      expect(res.body.goals.find((g: any) => g.goal_key === 'run_miles')?.target).toBe(42)
+    } finally {
+      db.prepare('DELETE FROM weekly_goal_targets WHERE year = 2033').run()
+    }
+  })
+})
 describe('parkruns', () => {
   it('logs a Trelai parkrun with details, updates the yearly goal and the history list', async () => {
     const before = await request(app).get('/api/goals/yearly?year=2026')
