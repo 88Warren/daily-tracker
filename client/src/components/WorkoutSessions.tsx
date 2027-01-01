@@ -75,9 +75,9 @@ export function WorkoutSessions() {
   const [weightsDays, setWeightsDays] = useState<string[]>([])
   const [savedDays, setSavedDays] = useState<Record<string, WorkoutDay>>({})
   const [week, setWeek] = useState<WorkoutWeek | null>(null)
-  const [names, setNames] = useState<Array<{ kind: SessionKind; name: string }>>([])
   const [failed, setFailed] = useState(false)
-  const [editing, setEditing] = useState<{ id: number | null; form: Form } | null>(null)
+  // null is closed, a session is being edited, and { session: null } is a new one
+  const [editing, setEditing] = useState<{ session: WorkoutSession | null } | null>(null)
   // 0 is this week, 1 last week, and so on
   const [weeksBack, setWeeksBack] = useState(0)
 
@@ -91,7 +91,6 @@ export function WorkoutSessions() {
       getWorkoutDays(day.week.start, day.week.end).then((r) => setSavedDays(Object.fromEntries(r.days.map((d) => [d.date, d])))).catch(() => setSavedDays({}))
       setFailed(false)
     } catch { setFailed(true) }
-    getSessionNames().then(setNames).catch(() => {})
   }, [weeksBack])
   useEffect(() => { load() }, [load])
 
@@ -109,7 +108,7 @@ export function WorkoutSessions() {
             {week ? `${week.total} ${week.total === 1 ? 'workout' : 'workouts'} ${weeksBack === 0 ? 'this week' : weeksBack === 1 ? 'last week' : ''}${week.weights && week.sessions ? ` (${week.weights} weights, ${week.sessions} other)` : ''}` : ' '}
           </div>
         </div>
-        <button onClick={() => setEditing({ id: null, form: blankForm() })} style={{ ...btnGold, width: 'auto', padding: '10px 14px', flexShrink: 0 }}>Log a session</button>
+        <button onClick={() => setEditing({ session: null })} style={{ ...btnGold, width: 'auto', padding: '10px 14px', flexShrink: 0 }}>Log a session</button>
       </div>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '4px 0 8px' }}>
         <button type="button" onClick={() => setWeeksBack((n) => n + 1)} aria-label="Previous week" style={weekButton}>‹</button>
@@ -125,24 +124,30 @@ export function WorkoutSessions() {
       <div style={{ display: 'flex', flexDirection: 'column' }}>
         {[
           ...weightsDays.map((date) => ({ date, node: <WeightsDayRow key={`w-${date}`} date={date} day={savedDays[date]} /> })),
-          ...sessions.map((s) => ({ date: s.date, node: <SessionRow key={s.id} s={s} onEdit={() => setEditing({ id: s.id, form: formFrom(s) })} onDelete={() => remove(s)} /> })),
+          ...sessions.map((s) => ({ date: s.date, node: <SessionRow key={s.id} s={s} onEdit={() => setEditing({ session: s })} onDelete={() => remove(s)} /> })),
         ].sort((a, b) => b.date.localeCompare(a.date)).map((x) => x.node)}
       </div>
-      <Modal open={editing !== null} onClose={() => setEditing(null)} title={editing?.id ? 'Edit session' : 'Log a session'}>
-        {editing && (
-          <SessionForm
-            key={editing.id ?? 'new'} initial={editing.form} names={names} editing={editing.id !== null}
-            onCancel={() => setEditing(null)}
-            onSave={async (input) => {
-              if (editing.id === null) await createSession(input)
-              else await updateSession(editing.id, input)
-              setEditing(null)
-              await load()
-            }}
-          />
-        )}
-      </Modal>
+      {editing && <SessionEditor session={editing.session} onClose={() => setEditing(null)} onSaved={load} />}
     </Card>
+  )
+}
+/** The pop-up to log a session, or to change one that is already saved (including one synced from Apple Health or Garmin). */
+export function SessionEditor({ session, onClose, onSaved }: { session: WorkoutSession | null; onClose: () => void; onSaved: () => void | Promise<void> }) {
+  const [names, setNames] = useState<Array<{ kind: SessionKind; name: string }>>([])
+  useEffect(() => { getSessionNames().then(setNames).catch(() => {}) }, [])
+  return (
+    <Modal open onClose={onClose} title={session ? 'Edit session' : 'Log a session'}>
+      <SessionForm
+        initial={session ? formFrom(session) : blankForm()} names={names} editing={session !== null}
+        onCancel={onClose}
+        onSave={async (input) => {
+          if (session) await updateSession(session.id, input)
+          else await createSession(input)
+          onClose()
+          await onSaved()
+        }}
+      />
+    </Modal>
   )
 }
 
@@ -207,10 +212,13 @@ export function WeightsDayRow({ date, day }: { date: string; day?: WorkoutDay })
  * Every workout in a period, for the History and year pages: weights days and sessions counted and listed
  * together, newest first. renderWeightsDay can show a weights day in more detail than the plain line.
  */
-export function WorkoutHistory({ sessions, weightsDays, renderWeightsDay }: {
+export function WorkoutHistory({ sessions, weightsDays, renderWeightsDay, onEditSession, onDeleteSession }: {
   sessions: WorkoutSession[]
   weightsDays: string[]
   renderWeightsDay?: (date: string) => React.ReactNode
+  /** When given, each session has Edit and Delete */
+  onEditSession?: (s: WorkoutSession) => void
+  onDeleteSession?: (s: WorkoutSession) => void
 }) {
   const total = sessions.length + weightsDays.length
   const minutes = sessions.reduce((n, s) => n + (s.minutes ?? 0), 0)
@@ -222,7 +230,7 @@ export function WorkoutHistory({ sessions, weightsDays, renderWeightsDay }: {
   const breakdown = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([label, n]) => `${label} ${n}`).join(', ')
   const items = [
     ...weightsDays.map((date) => ({ date, node: <React.Fragment key={`w-${date}`}>{renderWeightsDay ? renderWeightsDay(date) : <WeightsDayRow date={date} />}</React.Fragment> })),
-    ...sessions.map((s) => ({ date: s.date, node: <SessionRow key={`s-${s.id}`} s={s} /> })),
+    ...sessions.map((s) => ({ date: s.date, node: <SessionRow key={`s-${s.id}`} s={s} onEdit={onEditSession && (() => onEditSession(s))} onDelete={onDeleteSession && (() => onDeleteSession(s))} /> })),
   ].sort((a, b) => b.date.localeCompare(a.date))
   return (
     <>

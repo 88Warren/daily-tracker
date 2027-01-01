@@ -160,6 +160,8 @@ export function AddGoalFlow({ period, feeders, hasWeightGoal = false, onCreate, 
 
   function chooseType(next: GoalInputType) {
     setInputType(next)
+    // Workouts can fill in a goal that counts, ticks or adds up an amount. The watch fills in amounts only.
+    if (source && !(next === 'value' || (source.startsWith('sessions:') && (next === 'counter' || next === 'toggle' || next === 'both')))) setSource('')
     if (next === 'quit') { setUnit('days'); setTarget('30') }
     else if (next === 'weight') { setUnit('kg'); setTarget(''); setDirection('below') }
     else if (next === 'mood') { setUnit('') }
@@ -206,6 +208,31 @@ export function AddGoalFlow({ period, feeders, hasWeightGoal = false, onCreate, 
     && (inputType !== 'both' || (Number.isInteger(targetNum) && parseFloat(amountTarget) > 0 && extrasValid(extras)))
     && breakDownOk
   const per = PERIODS.find((p) => p.value === effectivePeriod)!.per
+  // What can fill this goal in: workouts (from Apple Health, Garmin or the Workout page) for goals that count, tick or add up an amount, and the watch for amounts
+  const sourceChoices = sources.filter((s) => inputType === 'value' || s.key.startsWith('sessions:'))
+  const sourceField = (['counter', 'toggle', 'value', 'both'] as GoalInputType[]).includes(inputType) && sourceChoices.length > 0 ? (
+    <label style={fieldStyle}>
+      <span style={fieldLabel}>Filled in by</span>
+      <select
+        value={source}
+        onChange={(e) => {
+          setSource(e.target.value)
+          const picked = sources.find((s) => s.key === e.target.value)
+          if (picked && inputType === 'value' && unit.trim() === '') setUnit(picked.unit)
+        }}
+        style={inputStyle}
+      >
+        <option value="">Nothing, I log it myself</option>
+        {sourceChoices.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+      </select>
+      <span style={{ ...muted, fontSize: 'var(--text-xs)' }}>
+        {source.startsWith('sessions:')
+          ? 'Counts matching workouts from Apple Health, Garmin and the Workout page. A day with a workout uses the workout. Other days use what you log.'
+          : source ? 'The watch figure is used for each day it has synced. Days it has not synced use what you type in.'
+          : inputType === 'value' ? 'Or let a workout type or your Garmin watch fill it in.' : 'Or let your workouts fill it in.'}
+      </span>
+    </label>
+  ) : null
 
 
   async function submit() {
@@ -225,13 +252,14 @@ export function AddGoalFlow({ period, feeders, hasWeightGoal = false, onCreate, 
           ...common, input_type: 'both', unit: unit.trim() || 'sessions', target: targetNum,
           amount_target: parseFloat(amountTarget), amount_unit: amountUnit.trim(),
           ...(extras.note || extras.choices.length ? { extras } : {}),
+          ...(source ? { source } : {}),
         })
         onDone()
       }
       else {
         const shared = {
           unit: unit.trim(),
-          ...(inputType === 'value' && source ? { source } : {}),
+          ...(source ? { source } : {}),
           input_type: inputType,
           step: inputType === 'counter' ? stepNum : 1,
           direction: (inputType === 'toggle' ? 'above' : direction) as GoalDirection,
@@ -441,26 +469,7 @@ export function AddGoalFlow({ period, feeders, hasWeightGoal = false, onCreate, 
         </label>
       )}
 
-      {inputType === 'value' && sources.length > 0 && (
-        <label style={fieldStyle}>
-          <span style={fieldLabel}>Filled in by</span>
-          <select
-            value={source}
-            onChange={(e) => {
-              setSource(e.target.value)
-              const picked = sources.find((s) => s.key === e.target.value)
-              if (picked && unit.trim() === '') setUnit(picked.unit)
-            }}
-            style={inputStyle}
-          >
-            <option value="">Nothing, I log it myself</option>
-            {sources.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
-          </select>
-          <span style={{ ...muted, fontSize: 'var(--text-xs)' }}>
-            {source ? 'The watch figure is used for each day it has synced. Days it has not synced use what you type in.' : 'Or let your Garmin watch fill it in.'}
-          </span>
-        </label>
-      )}
+      {inputType !== 'both' && sourceField}
       {inputType === 'both' && (
         <>
           <label style={fieldStyle}>
@@ -479,6 +488,7 @@ export function AddGoalFlow({ period, feeders, hasWeightGoal = false, onCreate, 
             <span style={{ ...muted, fontSize: 'var(--text-xs)' }}>Each time you log a session you say how much it was, so every session can be different. The goal is met when both are reached.</span>
           </label>
           <ExtrasFields value={extras} onChange={setExtras} />
+          {sourceField}
         </>
       )}
       {inputType === 'counter' && (

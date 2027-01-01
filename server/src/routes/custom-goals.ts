@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express'
 import { getDb } from '../db/database'
-import { GoalRow, SOURCES, cleanExtras, goalDays, isSource, parseExtras, INPUT_TYPES, DAILY_ONLY_TYPES, OWN_CARD_TYPES, isoLocal, parseDate, weekBounds, withProgress, daysBetween } from '../utils/customGoals'
+import { GoalRow, SESSION_LABELS, SOURCES, bothDays, cleanExtras, goalDays, isSource, parseExtras, sourceFits, INPUT_TYPES, DAILY_ONLY_TYPES, OWN_CARD_TYPES, isoLocal, parseDate, weekBounds, withProgress, daysBetween } from '../utils/customGoals'
 
 const router = Router()
 
@@ -68,7 +68,7 @@ function validate(body: Record<string, unknown>, partial: boolean): { error?: st
   }
   if ('rollup' in body) fields.rollup = body.rollup ? 1 : 0
   if ('source' in body) {
-    if (body.source !== null && !isSource(body.source)) return fail(`source must be one of: ${Object.keys(SOURCES).join(', ')}, or null`)
+    if (body.source !== null && !isSource(body.source)) return fail(`source must be one of: ${Object.keys(SOURCES).join(', ')}, a workout type such as sessions:yoga or sessions:any, or null`)
     fields.source = body.source as string | null
   }
   if ('amount_target' in body) {
@@ -134,15 +134,21 @@ router.get('/', (req: Request, res: Response) => {
 })
 
 // GET /api/custom-goals/sources
-// The data sources a goal can be fed by on this account: Garmin steps and sleep, once the watch is connected or has synced.
+// The data sources a goal can be fed by on this account: Garmin steps and sleep once the watch is connected or has synced,
+// and workouts (any, or one type) for every account.
 router.get('/sources', (_req: Request, res: Response) => {
   const db = getDb()
   const connected = !!db.prepare('SELECT 1 FROM garmin_connection WHERE id = 1').get()
   const has = (column: string) => !!db.prepare(`SELECT 1 FROM daily_wellness WHERE ${column} IS NOT NULL LIMIT 1`).get()
   res.json({
-    sources: Object.entries(SOURCES)
-      .filter(([, s]) => connected || has(s.column))
-      .map(([key, s]) => ({ key, label: s.label, unit: s.unit })),
+    sources: [
+      ...Object.entries(SOURCES)
+        .filter(([, s]) => connected || has(s.column))
+        .map(([key, s]) => ({ key, label: s.label, unit: s.unit })),
+      // Workouts count from Apple Health, Garmin and the Workout page. An amount goal gets the minutes.
+      { key: 'sessions:any', label: 'Any workout', unit: 'minutes' },
+      ...Object.entries(SESSION_LABELS).map(([kind, label]) => ({ key: `sessions:${kind}`, label: `${label} sessions`, unit: 'minutes' })),
+    ],
   })
 })
 // GET /api/custom-goals/history?start=YYYY-MM-DD&end=YYYY-MM-DD
@@ -158,12 +164,11 @@ router.get('/history', (req: Request, res: Response) => {
   const db = getDb()
   const goals = db.prepare("SELECT * FROM custom_goals WHERE period IN ('day','week','month') AND input_type NOT IN ('quit','weight') AND fed_by_id IS NULL ORDER BY sort_order, id").all() as GoalRow[]
   // Count and amount goals: sessions a day, and the amount added up a day
-  const sessionDays = db.prepare('SELECT date, SUM(times) AS value, SUM(amount) AS amount FROM custom_goal_sessions WHERE goal_id = ? AND date >= ? AND date <= ? GROUP BY date ORDER BY date')
   const sessionRows = db.prepare('SELECT id, date, amount, times, note, choices FROM custom_goal_sessions WHERE goal_id = ? AND date >= ? AND date <= ? ORDER BY date DESC, id DESC')
   res.json({
     goals: goals.map((g) => {
       if (g.input_type === 'both') {
-        const days = sessionDays.all(g.id, start, end) as Array<{ date: string; value: number; amount: number }>
+        const days = bothDays(g, start, end)
         const rows = sessionRows.all(g.id, start, end) as Array<{ id: number; date: string; amount: number; times: number; note: string | null; choices: string | null }>
         const sessions = rows.map((s) => ({ id: s.id, date: s.date, amount: s.amount, times: s.times, note: s.note, choices: (s.choices ? JSON.parse(s.choices) : {}) as Record<string, string> }))
         // For each choice, how often each option was used (a session done three times counts three times), most used first
@@ -234,8 +239,8 @@ router.post('/', (req: Request, res: Response) => {
   }
   const { error, fields } = validate(body, false)
   if (error) { res.status(400).json({ error }); return }
-  if (fields.source && body.input_type !== 'value') {
-    res.status(400).json({ error: 'Only amount goals can be fed by a data source' })
+  if (fields.source && !sourceFits(fields.source as string, body.input_type as string)) {
+    res.status(400).json({ error: 'The watch can only fill in amount goals, and workouts can only fill in goals that count, tick or add up an amount' })
     return
   }
   if (body.input_type === 'both') {
@@ -303,11 +308,11 @@ router.put('/:id', (req: Request, res: Response) => {
     if (reminderError) { res.status(400).json({ error: reminderError }); return }
     if (days && !time) { res.status(400).json({ error: 'remind_days needs a remind_time' }); return }
   }
-  if (fields.source && existing.input_type !== 'value') {
-    res.status(400).json({ error: 'Only amount goals can be fed by a data source' })
+  if (fields.source && !sourceFits(fields.source as string, (fields.input_type as string | undefined) ?? existing.input_type)) {
+    res.status(400).json({ error: 'The watch can only fill in amount goals, and workouts can only fill in goals that count, tick or add up an amount' })
     return
   }
-  if (existing.source && fields.input_type && fields.input_type !== 'value' && fields.source !== null) {
+  if (existing.source && fields.input_type && fields.source !== null && !sourceFits(existing.source, fields.input_type as string)) {
     res.status(400).json({ error: 'Stop using the data source before changing how this goal is logged' })
     return
   }

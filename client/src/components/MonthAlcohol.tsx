@@ -122,7 +122,7 @@ export function MonthAlcohol() {
         ))}
       </div>
       <div style={{ display: 'flex', gap: 12, marginTop: 8, fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>
-        <Key color="var(--color-on-track)" label="Drink-free day" />
+        <Key color="var(--color-accent)" label="Drink-free day" />
         <Key color="var(--color-accent-light)" label="Units drunk" />
       </div>
 
@@ -203,8 +203,8 @@ function DayCell({ day, future, isToday }: {
   isToday: boolean
 }) {
   const hasDrinks = day.units > 0 || day.drinks > 0
-  const bg = day.drink_free ? 'var(--color-on-track)' : hasDrinks ? 'var(--color-accent-light)' : 'transparent'
-  const color = day.drink_free ? '#fff' : hasDrinks ? 'var(--color-accent-dark)' : 'var(--color-text-muted)'
+  const bg = day.drink_free ? 'var(--color-accent)' : hasDrinks ? 'var(--color-accent-light)' : 'transparent'
+  const color = day.drink_free ? '#171717' : hasDrinks ? 'var(--color-accent-dark)' : 'var(--color-text-muted)'
   const date = parse(day.date)
   return (
     <div
@@ -213,7 +213,7 @@ function DayCell({ day, future, isToday }: {
         boxSizing: 'border-box',
         height: 44,
         borderRadius: 'var(--radius-md)',
-        border: `1.5px solid ${isToday ? 'var(--color-accent)' : day.drink_free ? 'var(--color-on-track)' : 'var(--color-border)'}`,
+        border: `1.5px solid ${isToday || day.drink_free ? 'var(--color-accent)' : 'var(--color-border)'}`,
         backgroundColor: bg,
         color,
         opacity: future ? 0.4 : 1,

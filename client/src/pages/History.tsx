@@ -14,8 +14,8 @@ import { PastData } from '../components/PastData'
 import { getTrends } from '../api/trends'
 import { getYearlyGoals, getParkruns } from '../api/goals'
 import { getWorkoutDays } from '../api/workouts'
-import { getSessionsInRange } from '../api/workoutSessions'
-import { WeightsDayRow, WorkoutHistory } from '../components/WorkoutSessions'
+import { deleteSession, getSessionsInRange } from '../api/workoutSessions'
+import { SessionEditor, WeightsDayRow, WorkoutHistory } from '../components/WorkoutSessions'
 import { getBooks } from '../api/books'
 import { getCustomGoals, getCustomGoalHistory } from '../api/customGoals'
 import { getFitnessHistory } from '../api/fitnessGoals'
@@ -77,6 +77,7 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
   const [workoutDays, setWorkoutDays] = useState<WorkoutDay[]>([])
   const [sessions, setSessions] = useState<WorkoutSession[]>([])
   const [weightsDays, setWeightsDays] = useState<string[]>([])
+  const [editingSession, setEditingSession] = useState<WorkoutSession | null>(null)
   const [parkruns, setParkruns] = useState<ParkrunEntry[]>([])
   const [books, setBooks] = useState<Book[]>([])
   const [loading, setLoading] = useState(true)
@@ -377,10 +378,16 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
                     const day = workoutDays.find((d) => d.date === date)
                     return day ? <WorkoutDayRow day={day} /> : <WeightsDayRow date={date} />
                   }}
+                  onEditSession={setEditingSession}
+                  onDeleteSession={async (s) => {
+                    if (!window.confirm(`Delete ${s.name || 'this session'} on ${format(new Date(s.date + 'T12:00'), 'd MMM')}?`)) return
+                    try { await deleteSession(s.id); await load() } catch { window.alert("Couldn't delete the session. Try again.") }
+                  }}
                 />
               )}
             </Card>
           )}
+          {editingSession && <SessionEditor session={editingSession} onClose={() => setEditingSession(null)} onSaved={load} />}
           {/* ── Weight ── */}
           {show('weight') && (
             <Card>

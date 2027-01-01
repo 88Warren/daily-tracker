@@ -18,7 +18,7 @@ export interface GoalTemplate {
   /** Count and amount goals (input_type 'both'): the amount to reach and its unit. target is then the number of sessions. */
   amount_target?: number
   amount_unit?: string
-  /** An amount goal the watch can fill in: used when that source is available on the account */
+  /** What fills the goal in: a watch source for an amount goal, or workouts ("sessions:yoga", "sessions:any"). Used when that source is available on the account */
   source?: string
 }
 
@@ -60,19 +60,19 @@ export const TEMPLATE_CATEGORIES: TemplateCategory[] = [
     name: 'Fitness',
     colour: '#F2C879',
     goals: [
-      both('Work out', 'week', 3, 'sessions', 120, 'minutes'),
-      both('Cardio', 'week', 3, 'sessions', 90, 'minutes'),
+      { ...both('Work out', 'week', 3, 'sessions', 120, 'minutes'), source: 'sessions:any' },
+      { ...both('Cardio', 'week', 3, 'sessions', 90, 'minutes'), source: 'sessions:any' },
       built('Lift weights', 'weights'),
       built('Press-ups', 'pressups'),
-      t('Exercise', 'day', 'value', 30, 'minutes'),
+      { ...t('Exercise', 'day', 'value', 30, 'minutes'), source: 'sessions:any' },
       fit('Run', 'run'),
       fit('Walk', 'walk'),
       fit('Run or walk', 'both'),
       t('Cycle', 'week', 'value', 20, 'miles'),
-      both('Swim', 'week', 1, 'swims', 30, 'minutes'),
+      { ...both('Swim', 'week', 1, 'swims', 30, 'minutes'), source: 'sessions:swim' },
       t('Stretch', 'day', 'toggle', 1, ''),
-      both('Yoga', 'week', 2, 'sessions', 60, 'minutes'),
-      both('Pilates', 'week', 2, 'sessions', 60, 'minutes'),
+      { ...both('Yoga', 'week', 2, 'sessions', 60, 'minutes'), source: 'sessions:yoga' },
+      { ...both('Pilates', 'week', 2, 'sessions', 60, 'minutes'), source: 'sessions:pilates' },
       both('Dance', 'week', 1, 'sessions', 45, 'minutes'),
       both('Play sport', 'week', 1, 'games', 60, 'minutes'),
     ],

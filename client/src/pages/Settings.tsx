@@ -847,10 +847,12 @@ function goalSummary(g: CustomGoal, shown: boolean, weightUnit: WeightUnit): str
 function SourceField({ goal, onChange }: { goal: CustomGoal; onChange: (patch: CustomGoalInput) => void }) {
   const [sources, setSources] = useState<GoalSource[]>([])
   useEffect(() => { getGoalSources().then(setSources).catch(() => {}) }, [])
-  if (sources.length === 0 && !goal.source) return null
+  // Workouts can fill in a goal that counts, ticks or adds up an amount. The watch fills in amounts only.
+  const usable = sources.filter((s) => goal.input_type === 'value' || s.key.startsWith('sessions:'))
+  if (usable.length === 0 && !goal.source) return null
   const current = goal.source ?? ''
   // A source this account no longer reports is still listed, so the goal can be unlinked
-  const options = sources.some((s) => s.key === current) || !current ? sources : [...sources, { key: current, label: goal.source_label ?? current, unit: '' }]
+  const options = usable.some((s) => s.key === current) || !current ? usable : [...usable, { key: current, label: goal.source_label ?? current, unit: '' }]
   return (
     <Field label="Filled in by">
       <select value={current} onChange={(e) => onChange({ source: e.target.value || null })} style={inputStyle}>
@@ -975,7 +977,7 @@ function GoalEditor({ goal, feeders, onChange, shown, onToggleShown }: {
           </Field>
         </div>
       )}
-      {goal.input_type === 'value' && !fed && <SourceField goal={goal} onChange={onChange} />}
+      {['counter', 'toggle', 'value', 'both'].includes(goal.input_type) && !fed && <SourceField goal={goal} onChange={onChange} />}
       {isBoth && <ExtrasEditor goal={goal} onChange={onChange} />}
       {goal.input_type === 'quit' && (
         <Field label="I stopped on">

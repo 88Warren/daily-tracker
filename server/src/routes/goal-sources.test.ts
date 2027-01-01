@@ -101,11 +101,14 @@ describe('goals fed by a data source', () => {
     expect(review).toMatchObject({ total: 20000, met_periods: 1 }) // only 9 March reached 10,000
   })
 
-  it('offers sources once the watch is connected or has synced', async () => {
-    expect((await request(app).get('/api/custom-goals/sources')).body.sources).toEqual([])
+  it('offers watch sources once the watch is connected or has synced, and workouts always', async () => {
+    const keys = async () => ((await request(app).get('/api/custom-goals/sources')).body.sources as Array<{ key: string }>).map((s) => s.key)
+    const watchOnly = async () => (await keys()).filter((k) => !k.startsWith('sessions:'))
+    expect(await watchOnly()).toEqual([])
+    expect(await keys()).toEqual(expect.arrayContaining(['sessions:any', 'sessions:yoga', 'sessions:hiit']))
     watch(DATE, 5000, null)
-    expect((await request(app).get('/api/custom-goals/sources')).body.sources.map((s: { key: string }) => s.key)).toEqual(['garmin_steps'])
+    expect(await watchOnly()).toEqual(['garmin_steps'])
     getDb().prepare("INSERT INTO garmin_connection (id, api_key) VALUES (1, 'x')").run()
-    expect((await request(app).get('/api/custom-goals/sources')).body.sources.map((s: { key: string }) => s.key)).toEqual(['garmin_steps', 'garmin_sleep'])
+    expect(await watchOnly()).toEqual(['garmin_steps', 'garmin_sleep'])
   })
 })

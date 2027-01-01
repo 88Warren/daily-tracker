@@ -126,6 +126,15 @@ describe('POST /api/apple-health/ingest', () => {
     expect((await send(token, sent)).body.sessions).toMatchObject({ added: 0, skipped: 2 })
     expect(db.prepare("SELECT COUNT(*) AS n FROM workout_sessions WHERE date = '2038-03-02'").get()).toEqual({ n: 1 })
   })
+  it('keeps two workouts of the same kind on the same day as two sessions', async () => {
+    const token = await connect()
+    const res = await send(token, [
+      workout('T51', 'Yoga', 0, 'km', { duration: 1500, start: '2038-03-05 07:00:00 +0000' }),
+      workout('T52', 'Yoga', 0, 'km', { duration: 1560, start: '2038-03-05 18:00:00 +0000' }),
+    ])
+    expect(res.body.sessions).toEqual({ found: 2, added: 2, linked: 0, skipped: 0 })
+    expect(getDb().prepare("SELECT COUNT(*) AS n FROM workout_sessions WHERE date = '2038-03-05'").get()).toEqual({ n: 2 })
+  })
   it('does not add the same workout twice', async () => {
     const token = await connect()
     await send(token, [workout('T14', 'Running', 5, 'km')])

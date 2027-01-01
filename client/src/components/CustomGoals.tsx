@@ -363,7 +363,9 @@ const customId = (g: CustomGoal) => `custom:${g.id}`
 function loggableCard(g: CustomGoal, c: CustomGoalsState, value: number, target: number, baseSubtitle?: string): CardItem {
   const isPending = c.pending.has(g.id)
   // A goal the watch fills in: say so, and when today's number came from the watch there is nothing to type
-  const subtitle = g.source_label ? [baseSubtitle, g.source_today ? `from ${g.source_label}` : `${g.source_label}, not synced today`].filter(Boolean).join(', ') : baseSubtitle
+  // (Workouts need no "not synced" note: a day without one just uses what you log)
+  const fromWorkouts = !!g.source?.startsWith('sessions:')
+  const subtitle = g.source_label ? [baseSubtitle, g.source_today ? `from ${g.source_label}` : fromWorkouts ? g.source_label : `${g.source_label}, not synced today`].filter(Boolean).join(', ') : baseSubtitle
   if (g.input_type === 'both') {
     return {
       id: customId(g),
@@ -374,7 +376,8 @@ function loggableCard(g: CustomGoal, c: CustomGoalsState, value: number, target:
           title={g.label} subtitle={subtitle} pending={isPending}
           count={g.current} countTarget={g.target} countUnit={g.unit}
           amount={g.amount_current ?? 0} amountTarget={g.amount_target ?? 0} amountUnit={g.amount_unit ?? ''}
-          controls={<SessionControls goal={g} pending={isPending} onAdd={(d) => c.addSession(g.id, d)} onRemove={(sid) => c.removeSession(g.id, sid)} />}
+          // A day filled in by a workout has nothing to add by hand
+          controls={g.source_today ? undefined : <SessionControls goal={g} pending={isPending} onAdd={(d) => c.addSession(g.id, d)} onRemove={(sid) => c.removeSession(g.id, sid)} />}
         />
       ),
     }

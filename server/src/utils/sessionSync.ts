@@ -1,11 +1,15 @@
 import { getDb } from '../db/database'
 
+/** What kind of session it was. Weights stay on the builder; these are for everything else. */
+export const SESSION_KINDS = ['circuit', 'class', 'hiit', 'hyrox', 'home', 'yoga', 'pilates', 'swim', 'cycle', 'other'] as const
+export type SessionKind = (typeof SESSION_KINDS)[number]
+
 /** A workout other than a run or a walk, read from Apple Health or Garmin */
 export interface SyncedSession {
   /** 'apple:<id>' or 'garmin:<id>', so the same workout is never added twice */
   externalId: string
   date: string
-  kind: 'circuit' | 'class' | 'hiit' | 'hyrox' | 'home' | 'yoga' | 'pilates' | 'swim' | 'cycle' | 'other'
+  kind: SessionKind
   name: string
   minutes: number | null
   avgHr: number | null
@@ -42,7 +46,8 @@ const sameLength = (a: number | null, b: number | null) => a === null || b === n
 /**
  * Brings synced sessions in. One already in the app on the same day, of the same kind and about the same
  * length (typed in, or from the other of Apple Health and Garmin) is tied to the new one instead of added
- * again. A session you deleted stays deleted. With dryRun nothing is written.
+ * again. Two workouts from the same source are always separate sessions, even if they are the same kind on
+ * the same day, because each has its own id there. A session you deleted stays deleted. With dryRun nothing is written.
  */
 export function importSessions(sessions: SyncedSession[], source: 'apple_health' | 'garmin', dryRun = false): SessionSyncResult {
   const db = getDb()
@@ -52,13 +57,14 @@ export function importSessions(sessions: SyncedSession[], source: 'apple_health'
   const link = db.prepare('UPDATE workout_sessions SET external_id = ?, source = ?, minutes = COALESCE(minutes, ?), avg_hr = COALESCE(avg_hr, ?), max_hr = COALESCE(max_hr, ?) WHERE id = ?')
   const insert = db.prepare('INSERT INTO workout_sessions (date, kind, name, minutes, avg_hr, max_hr, source, external_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
   const result: SessionSyncResult = { added: 0, linked: 0, skipped: 0 }
+  const ownPrefix = source === 'apple_health' ? 'apple:' : 'garmin:'
   const claimed = new Set<number>()
   db.transaction(() => {
     for (const s of [...sessions].sort((a, b) => a.date.localeCompare(b.date))) {
       if (known.get(s.externalId) || ignored.get(s.externalId)) { result.skipped++; continue }
       const minutes = s.minutes !== null ? roundMinutes(s.minutes) : null
       const rows = candidates.all(s.date, s.kind) as Array<{ id: number; minutes: number | null; external_id: string | null }>
-      const match = rows.find((r) => !claimed.has(r.id) && sameLength(r.minutes, minutes))
+      const match = rows.find((r) => !claimed.has(r.id) && !r.external_id?.startsWith(ownPrefix) && sameLength(r.minutes, minutes))
       if (match) {
         claimed.add(match.id)
         if (match.external_id) { result.skipped++; continue } // the same workout, already in from the other source

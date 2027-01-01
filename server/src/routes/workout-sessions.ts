@@ -1,11 +1,10 @@
 import { Router, Request, Response } from 'express'
 import { getDb } from '../db/database'
 import { isoLocal, parseDate, weekBounds } from '../utils/customGoals'
+import { SESSION_KINDS } from '../utils/sessionSync'
 
 const router = Router()
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
-/** What kind of session it was. Weights stay on the builder; these are for everything else. */
-export const SESSION_KINDS = ['circuit', 'class', 'hiit', 'hyrox', 'home', 'yoga', 'pilates', 'swim', 'cycle', 'other'] as const
 
 interface SessionRow {
   id: number; date: string; kind: string; name: string

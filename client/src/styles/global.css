@@ -21,6 +21,8 @@ html, body { overflow-x: hidden; }
 @supports (overflow-x: clip) {
   html, body { overflow-x: clip; }
 }
+/* Ticks and radio buttons follow the appearance colour (gold unless changed in Settings), not the browser's blue */
+input[type='checkbox'], input[type='radio'] { accent-color: var(--color-accent); }
 /* Addresses and tokens have no spaces to break at, so let them wrap */
 code { overflow-wrap: anywhere; }
 

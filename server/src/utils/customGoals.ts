@@ -1,4 +1,5 @@
 import { getDb } from '../db/database'
+import { SESSION_KINDS } from './sessionSync'
 
 /**
  * How a goal is logged. quit, mood and weight are special: they do not add up amounts like the first three.
@@ -59,18 +60,81 @@ export const SOURCES = {
   garmin_sleep: { label: 'Garmin sleep', column: 'sleep_minutes', divisor: 60, unit: 'hours' },
 } as const
 export type SourceKey = keyof typeof SOURCES
-export const isSource = (v: unknown): v is SourceKey => typeof v === 'string' && Object.prototype.hasOwnProperty.call(SOURCES, v)
+/** A Garmin steps or sleep source, for amount goals */
+export const isWatchSource = (v: unknown): v is SourceKey => typeof v === 'string' && Object.prototype.hasOwnProperty.call(SOURCES, v)
+
+/**
+ * Goals can also be filled in by workout sessions, from Apple Health, Garmin or logged on the Workout page:
+ * "sessions:yoga", "sessions:hiit" and so on for one type, or "sessions:any" for every workout (weights days too).
+ */
+const SESSION_PREFIX = 'sessions:'
+export const SESSION_LABELS: Record<(typeof SESSION_KINDS)[number], string> = {
+  circuit: 'Circuit', class: 'Class', hiit: 'HIIT', hyrox: 'Hyrox', home: 'Home / DVD', yoga: 'Yoga', pilates: 'Pilates', swim: 'Swim', cycle: 'Cycle', other: 'Other',
+}
+export const isSessionSource = (v: unknown): v is string =>
+  typeof v === 'string' && v.startsWith(SESSION_PREFIX) && (v === `${SESSION_PREFIX}any` || (SESSION_KINDS as readonly string[]).includes(v.slice(SESSION_PREFIX.length)))
+export const isSource = (v: unknown): v is string => isWatchSource(v) || isSessionSource(v)
+export const sourceLabel = (source: string | null): string | null =>
+  isWatchSource(source) ? SOURCES[source].label
+  : isSessionSource(source) ? (source === `${SESSION_PREFIX}any` ? 'Any workout' : `${SESSION_LABELS[source.slice(SESSION_PREFIX.length) as (typeof SESSION_KINDS)[number]]} sessions`)
+  : null
+/** Which goals can be filled in by which source: the watch fills in amounts, sessions fill in any goal that counts or ticks. */
+export function sourceFits(source: string, inputType: string): boolean {
+  if (isWatchSource(source)) return inputType === 'value'
+  if (isSessionSource(source)) return ['counter', 'toggle', 'value', 'both'].includes(inputType)
+  return false
+}
+
+/** How many matching workouts and how many minutes there were on each day in a range. */
+export function sessionAggregates(source: string, start: string, end: string): Map<string, { n: number; mins: number }> {
+  const db = getDb()
+  const kind = source.slice(SESSION_PREFIX.length)
+  const rows = (kind === 'any'
+    ? db.prepare('SELECT date, COUNT(*) AS n, COALESCE(SUM(minutes), 0) AS mins FROM workout_sessions WHERE date >= ? AND date <= ? GROUP BY date').all(start, end)
+    : db.prepare('SELECT date, COUNT(*) AS n, COALESCE(SUM(minutes), 0) AS mins FROM workout_sessions WHERE kind = ? AND date >= ? AND date <= ? GROUP BY date').all(kind, start, end)
+  ) as Array<{ date: string; n: number; mins: number }>
+  const out = new Map(rows.map((r) => [r.date, { n: r.n, mins: r.mins }]))
+  if (kind === 'any') {
+    // A weights session is a workout too
+    const weights = db.prepare("SELECT date FROM habit_logs WHERE habit_key = 'weights_session' AND value = 1 AND date >= ? AND date <= ?").all(start, end) as Array<{ date: string }>
+    for (const w of weights) { const d = out.get(w.date) ?? { n: 0, mins: 0 }; out.set(w.date, { n: d.n + 1, mins: d.mins }) }
+  }
+  return out
+}
 
 /** What a goal has for each day from start to end, and whether the day's value came from the watch. */
 export function goalDays(goalId: number, source: string | null, start: string, end: string): Array<{ date: string; value: number; from_source: boolean }> {
   const db = getDb()
   const typed = db.prepare('SELECT date, value FROM custom_goal_logs WHERE goal_id = ? AND date >= ? AND date <= ? ORDER BY date').all(goalId, start, end) as Array<{ date: string; value: number }>
-  if (!isSource(source)) return typed.map((t) => ({ ...t, from_source: false }))
+  if (isSessionSource(source)) {
+    // A day with a matching workout takes its number from the workout. Other days keep what was logged by hand.
+    const type = (db.prepare('SELECT input_type FROM custom_goals WHERE id = ?').get(goalId) as { input_type: string } | undefined)?.input_type ?? 'counter'
+    const days = new Map<string, { value: number; from_source: boolean }>(typed.map((t) => [t.date, { value: t.value, from_source: false }]))
+    for (const [date, a] of sessionAggregates(source, start, end)) {
+      const value = type === 'toggle' ? 1 : type === 'value' ? Math.round(a.mins * 10) / 10 : a.n
+      if (value > 0) days.set(date, { value, from_source: true })
+    }
+    return [...days.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, d]) => ({ date, ...d }))
+  }
+  if (!isWatchSource(source)) return typed.map((t) => ({ ...t, from_source: false }))
   const { column, divisor } = SOURCES[source] // the column comes from the fixed list above, never from the request
   const watched = db.prepare(`SELECT date, ${column} AS v FROM daily_wellness WHERE ${column} IS NOT NULL AND date >= ? AND date <= ?`).all(start, end) as Array<{ date: string; v: number }>
   const days = new Map<string, { value: number; from_source: boolean }>(typed.map((t) => [t.date, { value: t.value, from_source: false }]))
   for (const w of watched) days.set(w.date, { value: Math.round((w.v / divisor) * 100) / 100, from_source: true })
   return [...days.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, d]) => ({ date, ...d }))
+}
+
+/**
+ * A count and amount goal's sessions and amount for each day. Days with a matching workout (when the goal is
+ * filled in by sessions) use the workout's count and minutes. Other days use what was added by hand.
+ */
+export function bothDays(g: Pick<GoalRow, 'id' | 'source'>, start: string, end: string): Array<{ date: string; value: number; amount: number }> {
+  const rows = getDb().prepare('SELECT date, SUM(times) AS value, SUM(amount) AS amount FROM custom_goal_sessions WHERE goal_id = ? AND date >= ? AND date <= ? GROUP BY date ORDER BY date')
+    .all(g.id, start, end) as Array<{ date: string; value: number; amount: number }>
+  if (!isSessionSource(g.source)) return rows
+  const days = new Map(rows.map((r) => [r.date, r]))
+  for (const [date, a] of sessionAggregates(g.source, start, end)) days.set(date, { date, value: a.n, amount: a.mins })
+  return [...days.values()].sort((a, b) => a.date.localeCompare(b.date))
 }
 
 // ── Extra details for sessions ────────────────────────────────────────────────
@@ -151,15 +215,16 @@ export function withProgress(g: GoalRow, date: Date) {
     ...g,
     rollup: !!g.rollup,
     today_value: sum(g.id, day, day),
-    source_label: isSource(g.source) ? SOURCES[g.source].label : null,
+    source_label: sourceLabel(g.source),
     // true when today's number came from the watch, so typing one in would be ignored
     source_today: isSource(g.source) && goalDays(g.id, g.source, day, day).some((d) => d.from_source),
   }
   if (g.input_type === 'both') {
     // Each session counts as many times as it was done (rounds), so three rounds in one go count three
-    const total = (start: string, end: string) =>
-      db.prepare('SELECT COALESCE(SUM(times), 0) AS n, COALESCE(SUM(amount), 0) AS a FROM custom_goal_sessions WHERE goal_id = ? AND date >= ? AND date <= ?')
-        .get(g.id, start, end) as { n: number; a: number }
+    const total = (start: string, end: string) => {
+      const days = bothDays(g, start, end)
+      return { n: days.reduce((s, d) => s + d.value, 0), a: days.reduce((s, d) => s + d.amount, 0) }
+    }
     const today = total(day, day)
     out.today_value = today.n
     out.extras = parseExtras(g.extras)

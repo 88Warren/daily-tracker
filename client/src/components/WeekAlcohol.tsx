@@ -205,8 +205,8 @@ function DayTile({ day, isToday, future, onClick }: {
   let color = 'var(--color-text-muted)'
   if (day.drink_free) {
     body = 'DFD'
-    bg = 'var(--color-on-track)'
-    color = '#fff'
+    bg = 'var(--color-accent)'
+    color = '#171717'
   } else if (hasDrinks) {
     body = units1(day.units)
     bg = 'var(--color-accent-light)'
@@ -245,7 +245,7 @@ function DayTile({ day, isToday, future, onClick }: {
           alignItems: 'center',
           justifyContent: 'center',
           borderRadius: 'var(--radius-md)',
-          border: `1.5px solid ${isToday ? 'var(--color-accent)' : day.drink_free ? 'var(--color-on-track)' : 'var(--color-border)'}`,
+          border: `1.5px solid ${isToday || day.drink_free ? 'var(--color-accent)' : 'var(--color-border)'}`,
           backgroundColor: bg,
           color,
           fontSize: day.drink_free ? 'var(--text-xs)' : 'var(--text-sm)',
