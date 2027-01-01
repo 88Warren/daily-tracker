@@ -22,6 +22,9 @@ export const devLoginEnabled = () =>
 
 /** Names the missing settings, or returns an empty list when sign-in is ready to run. */
 export function missingAuthConfig(): string[] {
-  const need = ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'APP_ORIGIN', 'OWNER_EMAIL']
+  // Dev login signs in without Google, so the Google credentials are optional then.
+  const need = devLoginEnabled()
+    ? ['APP_ORIGIN', 'OWNER_EMAIL']
+    : ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'APP_ORIGIN', 'OWNER_EMAIL']
   return need.filter((k) => !process.env[k])
 }
