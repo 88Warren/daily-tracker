@@ -154,10 +154,10 @@ created_at: new Date().toISOString(),
 
         {/* Buttons */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 'auto', paddingTop: 10 }}>
-          <button onClick={() => setModalOpen(true)} disabled={saving} style={{ ...btnGold, ...narrowButton, opacity: saving ? 0.6 : 1 }}>
+          <button onClick={() => setModalOpen(true)} disabled={saving} style={{ ...btnGoldOutline, ...narrowButton, opacity: saving ? 0.6 : 1 }}>
             Drink
           </button>
-          <button onClick={handleDrinkFreeToggle} disabled={saving} aria-pressed={drinkFree} style={{ ...(drinkFree ? btnGoldOutlineActive : btnGoldOutline), ...narrowButton, opacity: saving ? 0.6 : 1 }}>
+          <button onClick={handleDrinkFreeToggle} disabled={saving} aria-pressed={drinkFree} style={{ ...(drinkFree ? btnGoldOutlineActive : btnGold), ...narrowButton, opacity: saving ? 0.6 : 1 }}>
             <DfdLabel on={drinkFree} />
           </button>
         </div>

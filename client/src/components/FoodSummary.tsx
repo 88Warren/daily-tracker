@@ -74,8 +74,8 @@ function MacroCard({ label, value, target, unit, loading, note }: {
         {unit && <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>({unit})</span>}
       </div>
 
-      {/* Same ring as Water and Press-ups, centred in the space under the title */}
-      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', paddingBottom: 6 }}>
+      {/* Same ring as Water and Press-ups, directly under the title so it lines up with the ring next to it */}
+      <div style={{ display: 'flex', justifyContent: 'center', paddingBottom: 6 }}>
         <ProgressRing value={value} max={target} size={RING_SIZE} strokeWidth={RING_STROKE} />
       </div>
       {note && (

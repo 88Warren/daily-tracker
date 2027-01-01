@@ -197,7 +197,7 @@ function ActivityCard({ type, km, isPending, onAdd, onRemoveLatest }: {
         <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)', marginTop: 4 }}>{distanceWord(unit)}</span>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 8 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 'auto' }}>
         <button
           onClick={onRemoveLatest}
           disabled={cantDecrease}

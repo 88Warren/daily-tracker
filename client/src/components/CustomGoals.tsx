@@ -212,15 +212,16 @@ function GoalCard({ title, subtitle, display, value, target, unit, controls, pen
   direction?: GoalDirection
 }) {
   return (
-    <Card style={{ opacity: pending ? 0.65 : 1, transition: 'opacity var(--transition-fast)' }}>
+    <Card style={{ display: 'flex', flexDirection: 'column', opacity: pending ? 0.65 : 1, transition: 'opacity var(--transition-fast)' }}>
       <div style={{ padding: '10px 0 12px' }}>
         <div style={cardTitle}>{title}</div>
         {subtitle && (
           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginTop: 2 }}>{subtitle}</div>
         )}
       </div>
+      {/* The figure sits under the title and the buttons stay at the bottom, like the other cards */}
       <GoalVisual display={display} value={value} target={target} unit={unit} direction={direction} />
-      {controls}
+      {controls && <div style={{ marginTop: 'auto', paddingTop: 12 }}>{controls}</div>}
     </Card>
   )
 }

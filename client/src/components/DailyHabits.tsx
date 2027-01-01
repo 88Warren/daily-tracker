@@ -136,11 +136,11 @@ export function CounterCard({ def, target, value, isPending, locked = false, onC
 }) {
   const cantDecrease = isPending || locked || value === 0
   return (
-    <Card style={{ opacity: isPending ? 0.65 : 1, transition: 'opacity var(--transition-fast)' }}>
+    <Card style={{ display: 'flex', flexDirection: 'column', opacity: isPending ? 0.65 : 1, transition: 'opacity var(--transition-fast)' }}>
       <div style={{ padding: '10px 0 12px' }}>
         <span style={cardTitle}>{def.label}</span>
       </div>
-
+      {/* The ring sits under the title and the buttons stay at the bottom, like the other cards */}
       <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14 }}>
         {target ? (
           <ProgressRing value={value} max={target} size={RING_SIZE} strokeWidth={RING_STROKE} />
@@ -152,7 +152,7 @@ export function CounterCard({ def, target, value, isPending, locked = false, onC
         )}
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 'auto' }}>
         <button
           onClick={() => onChange(-def.step)}
           disabled={cantDecrease}

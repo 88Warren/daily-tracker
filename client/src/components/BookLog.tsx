@@ -98,7 +98,7 @@ function ListCard({ label, items, onAdd, onEdit, onDelete }: {
         {items.length > 0 && <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>Tap to edit</span>}
       </div>
 
-      <div style={{ height: LIST_HEIGHT, overflowY: 'auto' }}>
+      <div style={{ maxHeight: LIST_HEIGHT, overflowY: 'auto' }}>
         {items.length === 0 ? (
           <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', margin: '4px 0' }}>
             None logged this month

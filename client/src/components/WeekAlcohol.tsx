@@ -302,13 +302,13 @@ function DayDetail({ day, busy, actionError, weekUnits, onDelete, onAdd, onDrink
       )}
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, paddingTop: 4 }}>
-        <button onClick={onAdd} disabled={busy} style={{ ...btnGold, ...narrowButton, opacity: busy ? 0.6 : 1 }}>Drink</button>
+        <button onClick={onAdd} disabled={busy} style={{ ...btnGoldOutline, ...narrowButton, opacity: busy ? 0.6 : 1 }}>Drink</button>
         <button
           onClick={onDrinkFree}
           disabled={busy || hasDrinks}
           title={hasDrinks ? 'Remove the drinks first' : undefined}
           aria-pressed={day.drink_free}
-          style={{ ...(day.drink_free ? btnGoldOutlineActive : btnGoldOutline), ...narrowButton, opacity: busy || hasDrinks ? 0.5 : 1 }}
+          style={{ ...(day.drink_free ? btnGoldOutlineActive : btnGold), ...narrowButton, opacity: busy || hasDrinks ? 0.5 : 1 }}
         >
           <DfdLabel on={day.drink_free} />
         </button>
