@@ -18,6 +18,8 @@ const ALLOWED_KEYS = new Set([
   'track_food',
   'track_water',
   'track_workouts',
+  // Weights training (programmes and sets) on the Workout page: 1 on, 0 off. Not set means on.
+  'track_weights',
   // How distances and weights are shown and typed in. Data is stored in km and kg either way.
   'distance_unit',
   'weight_unit',

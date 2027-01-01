@@ -54,7 +54,7 @@ export const BUILT_IN_FEATURES: BuiltInFeature[] = [
     key: 'weights', label: 'Lift weights', blurb: 'Tick off each weights session and count them through the week.',
     cards: ['day:weights', 'week:weights_sessions'],
     targets: [
-      { id: 'weekly', label: 'Sessions a week', unit: 'sessions', default: 3, where: { type: 'weekly', goal_key: 'weights_sessions', label: 'Weights Sessions', unit: 'sessions' } },
+      { id: 'weekly', label: 'Sessions a week', unit: 'sessions', default: 3, where: { type: 'weekly', goal_key: 'weights_sessions', label: 'Workouts', unit: 'sessions' } },
     ],
     reminder: { title: 'Weights session', body: 'Tick it off once you have trained.', url: '/' },
   },

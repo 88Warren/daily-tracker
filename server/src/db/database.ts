@@ -528,6 +528,34 @@ function initSchema(db: Database.Database): void {
     );
   `)
 
+  db.exec(`
+    -- Workouts that are not weights: classes, circuits, Hyrox, a DVD at home and so on.
+    -- Each can hold circuit rows (a round or station with its time).
+    CREATE TABLE IF NOT EXISTS workout_sessions (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      date        TEXT NOT NULL,
+      kind        TEXT NOT NULL,
+      name        TEXT NOT NULL DEFAULT '',   -- e.g. "Insanity: Cardio Challenge", "Tuesday spin"
+      minutes     REAL,
+      avg_hr      INTEGER,
+      max_hr      INTEGER,
+      feeling     INTEGER,                    -- 1 (rough) to 5 (great)
+      note        TEXT,
+      created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_workout_sessions_date ON workout_sessions(date);
+    CREATE TABLE IF NOT EXISTS workout_session_parts (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id  INTEGER NOT NULL REFERENCES workout_sessions(id) ON DELETE CASCADE,
+      position    INTEGER NOT NULL DEFAULT 0,
+      label       TEXT NOT NULL,
+      seconds     INTEGER,
+      detail      TEXT
+    );
+  `)
+  // Where a session came from (apple_health or garmin) and the id there, so a sync does not add it twice
+  try { db.exec(`ALTER TABLE workout_sessions ADD COLUMN source TEXT`) } catch { /* already exists */ }
+  try { db.exec(`ALTER TABLE workout_sessions ADD COLUMN external_id TEXT`) } catch { /* already exists */ }
   // Food library: remembered values used to pre-fill a food on any day.
   // Separate from food_entries so editing it never changes a logged day.
   db.exec(`
@@ -619,7 +647,7 @@ function seedDefaultTargets(db: Database.Database): void {
   }
 
   const weeklyTargets = [
-    { goal_key: 'weights_sessions', target: 4,  label: 'Weights Sessions', unit: 'sessions' },
+    { goal_key: 'weights_sessions', target: 4,  label: 'Workouts', unit: 'sessions' },
     { goal_key: 'run_miles',        target: 6,  label: 'Run Miles',        unit: 'miles'    },
     { goal_key: 'walk_miles',       target: 10, label: 'Walk Miles',       unit: 'miles'    },
   ]

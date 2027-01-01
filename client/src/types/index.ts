@@ -445,6 +445,7 @@ export interface AppSettings {
   track_food?: number
   track_water?: number
   track_workouts?: number
+  track_weights?: number
   /** How distances and weights are shown. Not set means miles and kg. */
   distance_unit?: 'mi' | 'km'
   weight_unit?: 'kg' | 'lb' | 'st'
@@ -615,3 +616,26 @@ export interface FitnessMeasureHistory {
   total_periods: number
 }
 export interface FitnessGoalHistory { id: number; label: string; activities: FitnessActivity[]; measures: FitnessMeasureHistory[] }
+
+/** A workout that is not a weights day: a class, circuit, Hyrox, a DVD at home and so on */
+export type SessionKind = 'circuit' | 'class' | 'hiit' | 'hyrox' | 'home' | 'yoga' | 'pilates' | 'swim' | 'cycle' | 'other'
+/** One round, station or move in a session, with how long it took */
+export interface SessionPart { label: string; seconds: number | null; detail: string }
+export interface WorkoutSession {
+  id: number
+  date: string
+  kind: SessionKind
+  name: string
+  minutes: number | null
+  avg_hr: number | null
+  max_hr: number | null
+  /** 1 (rough) to 5 (great) */
+  feeling: number | null
+  note: string | null
+  /** Where a synced session came from. Not set for one you logged yourself. */
+  source?: 'apple_health' | 'garmin' | null
+  parts: SessionPart[]
+}
+export type WorkoutSessionInput = Omit<WorkoutSession, 'id' | 'source'>
+/** How many workouts the week holds: weights days and sessions together */
+export interface WorkoutWeek { start: string; end: string; weights: number; sessions: number; total: number }

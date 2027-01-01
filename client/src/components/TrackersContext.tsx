@@ -7,6 +7,8 @@ export interface Trackers {
   food: boolean
   water: boolean
   workouts: boolean
+  /** Weights training on the Workout page: programmes, exercises and sets */
+  weights: boolean
 }
 
 interface TrackersValue extends Trackers {
@@ -14,7 +16,7 @@ interface TrackersValue extends Trackers {
   refresh: () => Promise<void>
 }
 
-const ALL_ON: Trackers = { food: true, water: true, workouts: true }
+const ALL_ON: Trackers = { food: true, water: true, workouts: true, weights: true }
 const TrackersContext = createContext<TrackersValue | null>(null)
 
 export function TrackersProvider({ children }: { children: ReactNode }) {
@@ -29,6 +31,7 @@ export function TrackersProvider({ children }: { children: ReactNode }) {
         food: settings.track_food !== 0,
         water: settings.track_water !== 0,
         workouts: settings.track_workouts !== 0,
+        weights: settings.track_weights !== 0,
       })
     } catch {
       /* keep what we had */

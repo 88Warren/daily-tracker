@@ -1,6 +1,8 @@
 import { getDb } from '../db/database'
 import { getTimezone, localTime } from './reminders'
 import { sendPush } from './push'
+import { importSessions, kindFor } from './sessionSync'
+import type { SyncedSession } from './sessionSync'
 
 // Garmin Connect Personal API: read-only access to your own data with a key made on the Garmin Connect website.
 // The key is exchanged for an access token that lasts 24 hours (there are no refresh tokens).
@@ -176,6 +178,39 @@ export function toActivity(raw: Record<string, unknown>, timeZone: string): Garm
   }
 }
 
+/** Turns one Garmin activity into a session (a class, HIIT, yoga, cycling...), or null for a run, a walk, strength training or anything else. */
+export function toSession(raw: Record<string, unknown>, timeZone: string): SyncedSession | null {
+  const summary = obj(raw.summaryDTO)
+  const typeKey = [obj(raw.activityType).typeKey, obj(raw.activityTypeDTO).typeKey, raw.activityType]
+    .find((t): t is string => typeof t === 'string')
+    ?.toLowerCase()
+  if (!typeKey || RUN_TYPES.has(typeKey) || WALK_TYPES.has(typeKey)) return null
+  const kind = kindFor(typeKey)
+  const id = raw.activityId ?? raw.summaryId ?? raw.id
+  if (!kind || (typeof id !== 'number' && typeof id !== 'string')) return null
+  const local = [raw.startTimeLocal, summary.startTimeLocal].find((t): t is string => typeof t === 'string')
+  const gmt = [raw.startTimeGMT, summary.startTimeGMT].find((t): t is string => typeof t === 'string')
+  let date: string | null = null
+  if (local && /^\d{4}-\d{2}-\d{2}/.test(local)) date = local.slice(0, 10)
+  else if (gmt && /^\d{4}-\d{2}-\d{2}/.test(gmt)) {
+    const t = new Date(gmt.replace(' ', 'T') + (gmt.endsWith('Z') ? '' : 'Z'))
+    if (!isNaN(t.getTime())) date = localTime(t, timeZone).date
+  }
+  if (!date) return null
+  const seconds = num(raw.duration) ?? num(summary.duration) ?? 0
+  const hr = (v: unknown) => { const n = num(v); return n !== null && n > 0 ? Math.round(n) : null }
+  const label = typeof raw.activityName === 'string' && raw.activityName.trim() ? raw.activityName.trim() : typeKey.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
+  return {
+    externalId: `garmin:${id}`,
+    date,
+    kind,
+    name: label,
+    minutes: seconds > 0 ? seconds / 60 : null,
+    avgHr: hr(raw.averageHR) ?? hr(summary.averageHR),
+    maxHr: hr(raw.maxHR) ?? hr(summary.maxHR),
+  }
+}
+
 /** One GET with the access token. A 401 may just be an expired token, so a new one is tried once. */
 async function getJson(c: Connection, url: string): Promise<unknown> {
   const get = async (force: boolean) => request(url, { headers: { Authorization: `Bearer ${await tokenFor(c, force)}` } })
@@ -340,6 +375,8 @@ export interface SyncResult {
   linked: number
   /** Already synced before, or deleted in the app. */
   skipped: number
+  /** Classes, HIIT, yoga and the like Garmin has in the window, which go to the workout sessions. */
+  sessions: { found: number; added: number; linked: number; skipped: number }
   dryRun: boolean
   /** Days of steps and nights of sleep found in the same window. */
   steps: number
@@ -366,11 +403,16 @@ export async function syncGarmin(opts: { days?: number; dryRun?: boolean } = {})
   const start = addDays(end, -days)
 
   let activities: GarminActivity[]
+  let sessions: SyncedSession[]
   try {
-    activities = (await listActivities(c, start, end))
+    const raws = await listActivities(c, start, end)
+    activities = raws
       .map((raw) => toActivity(raw, tz))
       .filter((a): a is GarminActivity => a !== null && a.date >= start && a.date <= end)
       .sort((a, b) => a.date.localeCompare(b.date))
+    sessions = raws
+      .map((raw) => toSession(raw, tz))
+      .filter((s): s is SyncedSession => s !== null && s.date >= start && s.date <= end)
   } catch (e) {
     if (!opts.dryRun) recordFailure(e)
     throw e
@@ -383,7 +425,7 @@ export async function syncGarmin(opts: { days?: number; dryRun?: boolean } = {})
   const link = db.prepare('UPDATE activity_entries SET external_id = ?, minutes = CASE WHEN minutes > 0 THEN minutes ELSE ? END WHERE id = ?')
   const insert = db.prepare("INSERT INTO activity_entries (date, type, km, minutes, source, external_id) VALUES (?, ?, ?, ?, 'garmin', ?)")
 
-  const result: SyncResult = { start, end, found: activities.length, added: 0, linked: 0, skipped: 0, dryRun: !!opts.dryRun, steps: 0, sleep: 0, wellness_error: null }
+  const result: SyncResult = { start, end, found: activities.length, added: 0, linked: 0, skipped: 0, sessions: { found: sessions.length, added: 0, linked: 0, skipped: 0 }, dryRun: !!opts.dryRun, steps: 0, sleep: 0, wellness_error: null }
   const claimed = new Set<number>()
   const apply = db.transaction(() => {
     for (const a of activities) {
@@ -402,6 +444,7 @@ export async function syncGarmin(opts: { days?: number; dryRun?: boolean } = {})
     }
   })
   apply()
+  result.sessions = { found: sessions.length, ...importSessions(sessions, 'garmin', !!opts.dryRun) }
 
   try {
     const w = await syncWellness(c, start, end, !!opts.dryRun)
@@ -414,7 +457,8 @@ export async function syncGarmin(opts: { days?: number; dryRun?: boolean } = {})
   }
 
   if (!opts.dryRun) {
-    const message = `Added ${result.added}, linked ${result.linked} already in the app, skipped ${result.skipped}. Steps for ${result.steps} days, sleep for ${result.sleep} nights.`
+    const s = result.sessions
+    const message = `Added ${result.added}, linked ${result.linked} already in the app, skipped ${result.skipped}. Classes and other workouts: added ${s.added}, linked ${s.linked}. Steps for ${result.steps} days, sleep for ${result.sleep} nights.`
       + (result.wellness_error ? ` Could not get ${result.wellness_error}.` : '')
     db.prepare("UPDATE garmin_connection SET last_sync_at = datetime('now'), last_status = 'ok', last_message = ? WHERE id = 1").run(message)
   }

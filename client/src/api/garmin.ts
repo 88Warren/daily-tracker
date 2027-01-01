@@ -16,6 +16,8 @@ export interface GarminSyncResult {
   added: number
   linked: number
   skipped: number
+  /** Classes, HIIT, yoga and the like, which go to the Workout page */
+  sessions: { found: number; added: number; linked: number; skipped: number }
   dryRun: boolean
   steps: number
   sleep: number

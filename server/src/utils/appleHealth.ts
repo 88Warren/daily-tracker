@@ -1,9 +1,12 @@
 import crypto from 'crypto'
 import { getDb } from '../db/database'
+import { importSessions, kindFor } from './sessionSync'
+import type { SyncedSession } from './sessionSync'
 
 // Apple Health has no online API: the data stays on the iPhone. The Health Auto Export app on the phone
 // reads it and POSTs workouts to /api/apple-health/ingest with this app's token in an Authorization header.
-// Only runs and walks with a distance are used, like the Garmin sync.
+// Runs and walks with a distance go to the activity log. Classes, HIIT, yoga, cycling and the like go to the
+// workout sessions, with their length and heart rate. Strength training is left to the workout builder.
 
 interface Connection {
   token_hash: string
@@ -92,6 +95,33 @@ export function toWorkout(raw: unknown): AppleWorkout | null {
   }
 }
 
+/** A number out of { qty: 142, units: 'bpm' } or a bare number */
+const qty = (v: unknown): number | null => {
+  const n = typeof v === 'number' ? v : obj(v).qty
+  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.round(n) : null
+}
+/** One Health Auto Export workout as a session (a class, HIIT, yoga...), or null for a run, a walk, strength training or anything else. */
+export function toSession(raw: unknown): SyncedSession | null {
+  const w = obj(raw)
+  const name = typeof w.name === 'string' ? w.name.trim() : ''
+  const lower = name.toLowerCase()
+  if (!name || /\brun/.test(lower) || /walk/.test(lower)) return null
+  const kind = kindFor(name)
+  const start = typeof w.start === 'string' ? w.start : ''
+  if (!kind || !/^\d{4}-\d{2}-\d{2}/.test(start)) return null
+  const seconds = typeof w.duration === 'number' && Number.isFinite(w.duration) && w.duration > 0 ? w.duration : 0
+  const hr = obj(w.heartRate)
+  const id = typeof w.id === 'string' && w.id ? w.id : `${start}|${lower}`
+  return {
+    externalId: `apple:${id}`,
+    date: start.slice(0, 10),
+    kind,
+    name,
+    minutes: seconds > 0 ? seconds / 60 : null,
+    avgHr: qty(w.avgHeartRate) ?? qty(hr.avg),
+    maxHr: qty(w.maxHeartRate) ?? qty(hr.max),
+  }
+}
 /** The workouts in a Health Auto Export body: { data: { workouts: [...] } }. Null if the body has none. */
 export function workoutsIn(body: unknown): unknown[] | null {
   const b = obj(body)
@@ -108,6 +138,8 @@ export interface IngestResult {
   linked: number
   /** Already received before, deleted in the app, or already in from another source such as Garmin. */
   skipped: number
+  /** Classes, HIIT, yoga and the like, which go to the workout sessions. */
+  sessions: { found: number; added: number; linked: number; skipped: number }
 }
 
 /** Distances typed in or imported from other apps are rounded, so match within a small margin. */
@@ -122,7 +154,8 @@ export function ingestWorkouts(workouts: unknown[]): IngestResult {
   const link = db.prepare('UPDATE activity_entries SET external_id = ?, minutes = CASE WHEN minutes > 0 THEN minutes ELSE ? END WHERE id = ?')
   const insert = db.prepare("INSERT INTO activity_entries (date, type, km, minutes, source, external_id) VALUES (?, ?, ?, ?, 'apple_health', ?)")
 
-  const result: IngestResult = { received: workouts.length, found: found.length, added: 0, linked: 0, skipped: 0 }
+  const sessions = workouts.map(toSession).filter((s): s is SyncedSession => s !== null)
+  const result: IngestResult = { received: workouts.length, found: found.length, added: 0, linked: 0, skipped: 0, sessions: { found: sessions.length, added: 0, linked: 0, skipped: 0 } }
   const claimed = new Set<number>()
   db.transaction(() => {
     for (const w of found) {
@@ -141,13 +174,16 @@ export function ingestWorkouts(workouts: unknown[]): IngestResult {
       }
     }
   })()
+  result.sessions = { found: sessions.length, ...importSessions(sessions, 'apple_health') }
   return result
 }
 
 export function recordResult(r: IngestResult): void {
-  const message = r.found === 0
-    ? `Received ${r.received} ${r.received === 1 ? 'workout' : 'workouts'}, none were runs or walks with a distance.`
-    : `Received ${r.received}: added ${r.added}, linked ${r.linked} already in the app, skipped ${r.skipped}.`
+  const s = r.sessions
+  const message = r.found === 0 && s.found === 0
+    ? `Received ${r.received} ${r.received === 1 ? 'workout' : 'workouts'}, none were runs, walks with a distance, or classes and home workouts.`
+    : `Received ${r.received}: added ${r.added}, linked ${r.linked} already in the app, skipped ${r.skipped}. `
+      + `Classes and other workouts: added ${s.added}, linked ${s.linked}, skipped ${s.skipped}.`
   getDb().prepare("UPDATE apple_health_connection SET last_sync_at = datetime('now'), last_status = 'ok', last_message = ? WHERE id = 1").run(message)
 }
 

@@ -1,11 +1,12 @@
 import request from 'supertest'
 import app from '../index'
 import { getDb } from '../db/database'
-import { toWorkout } from '../utils/appleHealth'
+import { toSession, toWorkout } from '../utils/appleHealth'
 
 function clean() {
   const db = getDb()
   db.prepare("DELETE FROM activity_entries WHERE date LIKE '2038-%'").run()
+  db.prepare("DELETE FROM workout_sessions WHERE date LIKE '2038-%'").run()
   db.prepare("DELETE FROM ignored_activities WHERE external_id LIKE 'apple:T%'").run()
   db.prepare('DELETE FROM apple_health_connection').run()
 }
@@ -66,6 +67,18 @@ describe('Apple Health settings', () => {
   })
 })
 
+describe('toSession', () => {
+  it('reads classes, HIIT and yoga with their length and heart rate, and leaves out runs, walks and strength training', () => {
+    expect(toSession({ id: 'S1', name: 'High Intensity Interval Training', start: '2038-03-02 18:00:00 +0000', duration: 1800, avgHeartRate: { qty: 151.4, units: 'bpm' }, maxHeartRate: { qty: 178, units: 'bpm' } }))
+      .toEqual({ externalId: 'apple:S1', date: '2038-03-02', kind: 'hiit', name: 'High Intensity Interval Training', minutes: 30, avgHr: 151, maxHr: 178 })
+    expect(toSession({ id: 'S2', name: 'Yoga', start: '2038-03-02 07:00:00 +0000', duration: 2700, heartRate: { avg: { qty: 90 }, max: { qty: 120 } } }))
+      .toMatchObject({ kind: 'yoga', minutes: 45, avgHr: 90, maxHr: 120 })
+    expect(toSession({ id: 'S3', name: 'Mixed Cardio', start: '2038-03-02 07:00:00 +0000', duration: 600 })).toMatchObject({ kind: 'other', avgHr: null })
+    for (const name of ['Running', 'Outdoor Walk', 'Traditional Strength Training', 'Functional Strength Training', 'Cooldown']) {
+      expect(toSession({ id: 'x', name, start: '2038-03-02 07:00:00 +0000', duration: 600 })).toBeNull()
+    }
+  })
+})
 describe('POST /api/apple-health/ingest', () => {
   it('rejects a missing, wrong or malformed token', async () => {
     const token = await connect()
@@ -76,16 +89,41 @@ describe('POST /api/apple-health/ingest', () => {
   it('rejects every request when nothing is connected', async () => {
     expect((await send('anything', [])).status).toBe(401)
   })
-  it('adds runs and walks, and ignores everything else', async () => {
+  it('adds runs and walks to the activity log, cycling as a session, and ignores strength training', async () => {
     const token = await connect()
-    const res = await send(token, [workout('T11', 'Running', 5, 'km'), workout('T12', 'Cycling', 20, 'km'), workout('T13', 'Walking', 2, 'km', { start: '2038-03-03 09:00:00 +0000' })])
-    expect(res.body).toEqual({ received: 3, found: 2, added: 2, linked: 0, skipped: 0 })
+    const res = await send(token, [
+      workout('T11', 'Running', 5, 'km'), workout('T12', 'Cycling', 20, 'km'), workout('T13', 'Walking', 2, 'km', { start: '2038-03-03 09:00:00 +0000' }),
+      workout('T14', 'Traditional Strength Training', 0, 'km'),
+    ])
+    expect(res.body).toEqual({ received: 4, found: 2, added: 2, linked: 0, skipped: 0, sessions: { found: 1, added: 1, linked: 0, skipped: 0 } })
     const rows = getDb().prepare("SELECT type, km, minutes, source, external_id FROM activity_entries WHERE date LIKE '2038-%' ORDER BY date").all()
     expect(rows).toEqual([
       { type: 'Run', km: 5, minutes: 30, source: 'apple_health', external_id: 'apple:T11' },
       { type: 'Walk', km: 2, minutes: 30, source: 'apple_health', external_id: 'apple:T13' },
     ])
     expect((await request(app).get('/api/apple-health')).body).toMatchObject({ last_status: 'ok' })
+  })
+  it('brings in classes once, ties one you typed in to the phone, and keeps a deleted one deleted', async () => {
+    const token = await connect()
+    const db = getDb()
+    db.prepare("INSERT INTO workout_sessions (date, kind, name, minutes) VALUES ('2038-03-02', 'yoga', 'Morning flow', 42)").run()
+    const sent = [
+      workout('T21', 'Yoga', 0, 'km', { duration: 2700, avgHeartRate: { qty: 88, units: 'bpm' } }),
+      workout('T22', 'Pilates', 0, 'km', { duration: 3000 }),
+    ]
+    const first = await send(token, sent)
+    expect(first.body.sessions).toEqual({ found: 2, added: 1, linked: 1, skipped: 0 })
+    const rows = db.prepare("SELECT kind, name, minutes, avg_hr, source, external_id FROM workout_sessions WHERE date = '2038-03-02' ORDER BY kind").all()
+    expect(rows).toEqual([
+      { kind: 'pilates', name: 'Pilates', minutes: 50, avg_hr: null, source: 'apple_health', external_id: 'apple:T22' },
+      // the one you typed in keeps its name and length, and gains the heart rate
+      { kind: 'yoga', name: 'Morning flow', minutes: 42, avg_hr: 88, source: 'apple_health', external_id: 'apple:T21' },
+    ])
+    expect((await send(token, sent)).body.sessions).toMatchObject({ added: 0, linked: 0, skipped: 2 })
+    const id = (db.prepare("SELECT id FROM workout_sessions WHERE external_id = 'apple:T22'").get() as { id: number }).id
+    expect((await request(app).delete(`/api/workout-sessions/${id}`)).status).toBe(200)
+    expect((await send(token, sent)).body.sessions).toMatchObject({ added: 0, skipped: 2 })
+    expect(db.prepare("SELECT COUNT(*) AS n FROM workout_sessions WHERE date = '2038-03-02'").get()).toEqual({ n: 1 })
   })
   it('does not add the same workout twice', async () => {
     const token = await connect()

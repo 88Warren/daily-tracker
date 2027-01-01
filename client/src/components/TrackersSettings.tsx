@@ -4,12 +4,13 @@ import { useTrackers } from './TrackersContext'
 import { getSettings, updateSettings } from '../api/settings'
 import { cardTitle } from '../styles/buttons'
 
-type Key = 'track_food' | 'track_water' | 'track_workouts'
+type Key = 'track_food' | 'track_water' | 'track_workouts' | 'track_weights'
 
-const OPTIONS: Array<{ key: Key; flag: 'food' | 'water' | 'workouts'; label: string; hint: string }> = [
+const OPTIONS: Array<{ key: Key; flag: 'food' | 'water' | 'workouts' | 'weights'; label: string; hint: string }> = [
   { key: 'track_food', flag: 'food', label: 'Food', hint: 'A food log with calories and protein, plus saved meals and recipes.' },
   { key: 'track_water', flag: 'water', label: 'Water', hint: 'Count the water you drink each day. A goal is optional.' },
-  { key: 'track_workouts', flag: 'workouts', label: 'Workouts', hint: 'Build your own programmes and log your sets.' },
+  { key: 'track_workouts', flag: 'workouts', label: 'Workouts', hint: 'Log classes, circuits, home workouts and weights sessions. Each counts towards your workouts for the week.' },
+  { key: 'track_weights', flag: 'weights', label: 'Weights training', hint: 'Programmes, exercises and sets for lifting, on the Workout page. Turn this off if you only do classes, circuits or home workouts.' },
 ]
 
 /** Switch the optional trackers on or off. They are off for a new account until chosen here. */

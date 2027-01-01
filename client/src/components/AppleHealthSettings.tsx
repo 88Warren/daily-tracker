@@ -7,7 +7,7 @@ import { btnGold, btnGoldOutline, cardTitle } from '../styles/buttons'
 const when = (iso: string) =>
   new Date(iso.replace(' ', 'T') + 'Z').toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
-/** Brings runs and walks from Apple Health in. The Health Auto Export app on the iPhone sends them, because the web app cannot read Apple Health. */
+/** Brings runs, walks and other workouts (classes, HIIT, yoga, cycling) from Apple Health in. The Health Auto Export app on the iPhone sends them, because the web app cannot read Apple Health. */
 export function AppleHealthSettings() {
   const [status, setStatus] = useState<AppleHealthStatus | null>(null)
   const [loadError, setLoadError] = useState(false)
@@ -34,7 +34,7 @@ export function AppleHealthSettings() {
   }
 
   async function disconnect() {
-    if (!window.confirm('Disconnect Apple Health? Runs and walks already received stay in the app.')) return
+    if (!window.confirm('Disconnect Apple Health? Workouts already received stay in the app.')) return
     setBusy(true); setProblem('')
     try {
       setStatus(await disconnectAppleHealth())
@@ -61,7 +61,7 @@ export function AppleHealthSettings() {
     <Card>
       <h2 style={titleStyle}>Apple Health</h2>
       <p style={mutedStyle}>
-        Brings runs and walks from Apple Health (your Apple Watch or iPhone) into the app. Apple Health can't be read from a web app, so the
+        Brings runs and walks, plus classes, HIIT, yoga, cycling and other workouts with their length and heart rate, from Apple Health (your Apple Watch or iPhone) into the app. Strength training is left out, because you log weights in the Workout page. Apple Health can't be read from a web app, so the
         Health Auto Export app on your iPhone reads it and sends the workouts here.
       </p>
       {loadError ? (

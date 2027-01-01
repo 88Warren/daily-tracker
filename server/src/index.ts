@@ -18,6 +18,7 @@ import foodRouter from './routes/food'
 import drinksRouter from './routes/drinks'
 import activitiesRouter from './routes/activities'
 import workoutsRouter from './routes/workouts'
+import workoutSessionsRouter from './routes/workout-sessions'
 import booksRouter from './routes/books'
 import programmesRouter from './routes/programmes'
 import exercisesRouter from './routes/exercises'
@@ -102,6 +103,7 @@ app.use('/api/food',        foodRouter)
 app.use('/api/drinks',      drinksRouter)
 app.use('/api/activities',  activitiesRouter)
 app.use('/api/workouts',    workoutsRouter)
+app.use('/api/workout-sessions', workoutSessionsRouter)
 app.use('/api/books',       booksRouter)
 app.use('/api/programmes',  programmesRouter)
 app.use('/api/exercises',   exercisesRouter)

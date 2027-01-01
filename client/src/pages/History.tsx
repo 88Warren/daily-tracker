@@ -14,6 +14,8 @@ import { PastData } from '../components/PastData'
 import { getTrends } from '../api/trends'
 import { getYearlyGoals, getParkruns } from '../api/goals'
 import { getWorkoutDays } from '../api/workouts'
+import { getSessionsInRange } from '../api/workoutSessions'
+import { SessionHistory } from '../components/WorkoutSessions'
 import { getBooks } from '../api/books'
 import { getCustomGoals, getCustomGoalHistory } from '../api/customGoals'
 import { getFitnessHistory } from '../api/fitnessGoals'
@@ -22,7 +24,7 @@ import { useAuth } from '../components/AuthContext'
 import { useUnits } from '../components/UnitsContext'
 import { hoursAndMinutes } from '../components/WellnessCards'
 import { fromKm, fromMiles, isMilesUnit, distanceLabel, distanceWord, distanceShort, weightScale, liftScale, formatLift, trim } from '../utils/units'
-import type { FitnessGoalHistory, FitnessMeasureHistory, TrendsResponse, TrendPoint, LiftPoint, YearlyGoal, WorkoutDay, WorkoutSet, ParkrunEntry, Book } from '../types'
+import type { FitnessGoalHistory, FitnessMeasureHistory, TrendsResponse, TrendPoint, LiftPoint, YearlyGoal, WorkoutDay, WorkoutSession, WorkoutSet, ParkrunEntry, Book } from '../types'
 
 type RangeMode = 'month' | 'quarter' | 'year'
 
@@ -73,6 +75,7 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
   const [data, setData]       = useState<TrendsResponse | null>(null)
   const [yearly, setYearly]   = useState<YearlyGoal[]>([])
   const [workoutDays, setWorkoutDays] = useState<WorkoutDay[]>([])
+  const [sessions, setSessions] = useState<WorkoutSession[]>([])
   const [parkruns, setParkruns] = useState<ParkrunEntry[]>([])
   const [books, setBooks] = useState<Book[]>([])
   const [loading, setLoading] = useState(true)
@@ -96,10 +99,11 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
     setLoading(true)
     setError(false)
     try {
-      const [trends, goals, wDays, pRuns, bookList, mine, fit] = await Promise.all([
+      const [trends, goals, wDays, sessionList, pRuns, bookList, mine, fit] = await Promise.all([
         getTrends(start, end),
         getYearlyGoals(ref.getFullYear(), { start, end }),
         getWorkoutDays(start, end).catch(() => ({ days: [] as WorkoutDay[] })),
+        getSessionsInRange(start, end).catch(() => [] as WorkoutSession[]),
         getParkruns({ start, end }).catch(() => ({ parkruns: [] as ParkrunEntry[] })),
         getBooks().catch(() => ({ books: [] as Book[] })),
         !fixedMode ? getCustomGoalHistory(start, end).catch(() => [] as CustomGoalHistory[]) : Promise.resolve([] as CustomGoalHistory[]),
@@ -109,6 +113,7 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
       setFitness(fit)
       setData(trends)
       setWorkoutDays(wDays.days)
+      setSessions(sessionList)
       setParkruns(pRuns.parkruns)
       setBooks(bookList.books.filter((b) => b.status === 'Finished'))
       let list = goals.goals
@@ -198,7 +203,7 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
 
   // New accounts: leave out a chart until the account has data for it
   const show = (k: keyof NonNullable<TrendsResponse['has']>) => !isNew || !data?.has || data.has[k]
-  const anything = !isNew || myGoals.length > 0 || fitness.length > 0 || yearly.length > 0 || parkruns.length > 0 || books.length > 0
+  const anything = !isNew || sessions.length > 0 || myGoals.length > 0 || fitness.length > 0 || yearly.length > 0 || parkruns.length > 0 || books.length > 0
     || (!!data?.has && Object.values(data.has).some(Boolean))
   return (
     <main style={layoutStyle}>
@@ -370,6 +375,13 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
             </Card>
           )}
 
+          {/* ── Classes, circuits and home workouts, including ones from Apple Health and Garmin ── */}
+          {sessions.length > 0 && (
+            <Card>
+              <PanelHeader title="Classes, circuits and home workouts" />
+              <SessionHistory sessions={sessions} />
+            </Card>
+          )}
           {/* ── Weight ── */}
           {show('weight') && (
             <Card>

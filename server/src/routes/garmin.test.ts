@@ -9,7 +9,8 @@ const TOKEN_URL = 'personalapitoken-service/personal-api/personal-api-key/token'
 function clean() {
   const db = getDb()
   db.prepare("DELETE FROM activity_entries WHERE date LIKE '2038-%' OR external_id LIKE 'garmin:T%'").run()
-  db.prepare("DELETE FROM ignored_activities WHERE external_id LIKE 'garmin:T%'").run()
+  db.prepare("DELETE FROM ignored_activities WHERE external_id LIKE 'garmin:T%' OR external_id LIKE 'apple:G%'").run()
+  db.prepare("DELETE FROM workout_sessions WHERE external_id LIKE 'garmin:T%' OR external_id LIKE 'apple:G%' OR name = 'Garmin spin'").run()
   db.prepare('DELETE FROM garmin_connection').run()
   db.prepare('DELETE FROM daily_wellness').run()
   db.prepare("DELETE FROM app_settings WHERE key = 'timezone'").run()
@@ -154,6 +155,37 @@ describe('syncing', () => {
     expect((listCall?.[1]?.headers as Record<string, string>).Authorization).toMatch(/^Bearer .+\.signature1$/)
   })
 
+  it('brings in classes and cycling as sessions with heart rate, but not strength training', async () => {
+    await connect()
+    mockGarmin(() => ({ json: [
+      { activityId: 'T31', activityName: 'Spin class', activityType: { typeKey: 'indoor_cycling' }, duration: 2700, averageHR: 141.6, maxHR: 172, startTimeLocal: `${today()} 18:00:00` },
+      { activityId: 'T32', activityType: { typeKey: 'hiit' }, duration: 1200, startTimeLocal: `${today()} 07:00:00` },
+      { activityId: 'T33', activityType: { typeKey: 'strength_training' }, duration: 3000, startTimeLocal: `${today()} 12:00:00` },
+      run('T34', 5000, 1500),
+    ] }))
+    const res = await request(app).post('/api/garmin/sync').send({})
+    expect(res.body.result).toMatchObject({ found: 1, added: 1, sessions: { found: 2, added: 2, linked: 0, skipped: 0 } })
+    const rows = getDb().prepare("SELECT kind, name, minutes, avg_hr, max_hr, source FROM workout_sessions WHERE external_id LIKE 'garmin:T%' ORDER BY kind").all()
+    expect(rows).toEqual([
+      { kind: 'cycle', name: 'Spin class', minutes: 45, avg_hr: 142, max_hr: 172, source: 'garmin' },
+      { kind: 'hiit', name: 'Hiit', minutes: 20, avg_hr: null, max_hr: null, source: 'garmin' },
+    ])
+  })
+  it('does not count a class twice when the phone already sent it, and ties one you typed in to the watch', async () => {
+    await connect()
+    const db = getDb()
+    db.prepare("INSERT INTO workout_sessions (date, kind, name, minutes, source, external_id) VALUES (?, 'hiit', 'HIIT', 19, 'apple_health', 'apple:G9')").run(today())
+    db.prepare("INSERT INTO workout_sessions (date, kind, name, minutes) VALUES (?, 'cycle', 'Garmin spin', 40)").run(today())
+    mockGarmin(() => ({ json: [
+      { activityId: 'T41', activityType: { typeKey: 'hiit' }, duration: 1200, startTimeLocal: `${today()} 07:00:00` },
+      { activityId: 'T42', activityType: { typeKey: 'indoor_cycling' }, duration: 2700, averageHR: 140, startTimeLocal: `${today()} 18:00:00` },
+    ] }))
+    const res = await request(app).post('/api/garmin/sync').send({})
+    expect(res.body.result.sessions).toEqual({ found: 2, added: 0, linked: 1, skipped: 1 })
+    expect(db.prepare("SELECT COUNT(*) AS n FROM workout_sessions WHERE kind = 'hiit' AND date = ?").get(today())).toEqual({ n: 1 })
+    expect(db.prepare("SELECT name, minutes, avg_hr, external_id FROM workout_sessions WHERE kind = 'cycle' AND date = ?").get(today()))
+      .toEqual({ name: 'Garmin spin', minutes: 40, avg_hr: 140, external_id: 'garmin:T42' })
+  })
   it('does not add an activity twice, and never brings back one you deleted', async () => {
     await connect()
     mockGarmin(() => ({ json: [run('T1', 5000, 1500)] }))

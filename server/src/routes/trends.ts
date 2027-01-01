@@ -109,7 +109,7 @@ router.get('/', (req: Request, res: Response) => {
   // What this account has ever logged, so a new account can leave out charts it has no data for
   const any = (sql: string) => !!db.prepare(sql).get()
   const has = {
-    workouts: any('SELECT 1 FROM workout_sets LIMIT 1') || any('SELECT 1 FROM workout_days LIMIT 1'),
+    workouts: any('SELECT 1 FROM workout_sets LIMIT 1') || any('SELECT 1 FROM workout_days LIMIT 1') || any('SELECT 1 FROM workout_sessions LIMIT 1'),
     weight: any('SELECT 1 FROM body_metrics WHERE weight_kg IS NOT NULL LIMIT 1'),
     body_fat: any('SELECT 1 FROM body_metrics WHERE body_fat_pct IS NOT NULL LIMIT 1'),
     lifts: any('SELECT 1 FROM workout_sets WHERE kg IS NOT NULL LIMIT 1'),

@@ -74,6 +74,16 @@ export function buildExportFiles(): ZipFile[] {
     ['date', 'note', 'saved_at'],
     all('SELECT * FROM workout_days ORDER BY date').map((r) => [r.date, r.note, r.confirmed_at] as never),
   )
+  add(
+    'workout_sessions.csv',
+    ['date', 'type', 'name', 'minutes', 'avg_heart_rate', 'max_heart_rate', 'feeling_1_to_5', 'note', 'circuit_rows'],
+    all('SELECT * FROM workout_sessions ORDER BY date, id').map((r) => {
+      const parts = all('SELECT label, seconds, detail FROM workout_session_parts WHERE session_id = ? ORDER BY position, id', r.id)
+        .map((p) => `${p.label}${p.seconds != null ? ` ${Math.floor(Number(p.seconds) / 60)}:${String(Number(p.seconds) % 60).padStart(2, '0')}` : ''}${p.detail ? ` (${p.detail})` : ''}`)
+        .join('; ')
+      return [r.date, r.kind, r.name, r.minutes, r.avg_hr, r.max_hr, r.feeling, r.note, parts] as never
+    }),
+  )
   const programmeRows: Array<Array<string | number | null>> = []
   for (const p of all('SELECT * FROM workout_programmes ORDER BY id')) {
     let days: Array<{ name: string; exercises: string[] }> = []

@@ -327,6 +327,10 @@ router.get('/weekly', (req: Request, res: Response) => {
         AND date >= ? AND date <= ?
     `)
     .get(start, end) as { count: number }
+  // Classes, circuits, home workouts and the like count as workouts too
+  const otherSessions = db
+    .prepare('SELECT COUNT(*) AS count FROM workout_sessions WHERE date >= ? AND date <= ?')
+    .get(start, end) as { count: number }
 
   // Run and walk miles: sum from daily habit_logs
   const runMiles = db
@@ -360,13 +364,15 @@ router.get('/weekly', (req: Request, res: Response) => {
   }
 
   const actuals: Record<string, number> = {
-    weights_sessions: weightsSessions?.count || 0,
+    weights_sessions: (weightsSessions?.count || 0) + (otherSessions?.count || 0),
     run_miles: (runMiles?.total || 0) + activityMiles('Run'),
     walk_miles: (walkMiles?.total || 0) + activityMiles('Walk'),
   }
 
   const goals = (targets as Array<Record<string, unknown>>).map((t) => ({
     ...t,
+    // Weights, classes and home workouts all count here, so it is just "Workouts"
+    ...(t.goal_key === 'weights_sessions' ? { label: 'Workouts' } : {}),
     current: actuals[t.goal_key as string] || 0,
   }))
 

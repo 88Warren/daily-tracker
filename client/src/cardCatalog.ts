@@ -25,7 +25,7 @@ export const BUILT_IN_CARDS: CatalogCard[] = [
   // Week
   { id: 'week:run_miles',        label: 'Run miles',        group: 'week' },
   { id: 'week:walk_miles',       label: 'Walk miles',       group: 'week' },
-  { id: 'week:weights_sessions', label: 'Weights sessions', group: 'week' },
+  { id: 'week:weights_sessions', label: 'Workouts', group: 'week' },
   { id: 'week:alcohol',           label: 'Alcohol week log', group: 'week' },
   { id: 'week:drink_free',       label: 'Drink-free days',  group: 'week' },
   { id: 'week:steps',            label: 'Steps (Garmin)',   group: 'week' },
