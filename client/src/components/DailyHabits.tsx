@@ -185,6 +185,10 @@ function WeightsCard({ done, isPending, onToggle }: {
       <div style={{ padding: '10px 0 12px' }}>
         <span style={cardTitle}>Weights session</span>
       </div>
+      {/* The same ring as the other cards, with a tick in it once the session is done */}
+      <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14 }}>
+        <ProgressRing value={done ? 1 : 0} max={1} size={RING_SIZE} strokeWidth={RING_STROKE} hideMax display={done ? '✓' : '–'} />
+      </div>
       <button
         onClick={onToggle}
         disabled={isPending}

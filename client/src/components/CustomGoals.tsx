@@ -366,6 +366,8 @@ function loggableCard(g: CustomGoal, c: CustomGoalsState, value: number, target:
   if (g.input_type === 'both') {
     return {
       id: customId(g),
+      // Full width: the amount, type and note boxes are cramped in half a row
+      size: 'full',
       node: (
         <BothCard
           title={g.label} subtitle={subtitle} pending={isPending}
