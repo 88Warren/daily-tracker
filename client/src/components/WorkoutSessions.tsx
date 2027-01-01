@@ -3,8 +3,9 @@ import { format, parseISO, subDays } from 'date-fns'
 import { Card } from './Card'
 import { Modal } from './Modal'
 import { createSession, deleteSession, getSessionNames, getSessionsForDay, getSessionsInRange, updateSession } from '../api/workoutSessions'
+import { getWorkoutDays } from '../api/workouts'
 import { btnGold, btnGoldOutline, cardTitle } from '../styles/buttons'
-import type { SessionKind, SessionPart, WorkoutSession, WorkoutSessionInput, WorkoutWeek } from '../types'
+import type { SessionKind, SessionPart, WorkoutDay, WorkoutSession, WorkoutSessionInput, WorkoutWeek } from '../types'
 
 const KINDS: Array<{ value: SessionKind; label: string; hint: string }> = [
   { value: 'circuit', label: 'Circuit', hint: 'e.g. Tuesday circuit' },
@@ -70,6 +71,9 @@ function toInput(f: Form): { input: WorkoutSessionInput } | { problem: string } 
 
 export function WorkoutSessions() {
   const [sessions, setSessions] = useState<WorkoutSession[]>([])
+  // Days a weights session was done this week, and what was logged on the ones saved in the builder
+  const [weightsDays, setWeightsDays] = useState<string[]>([])
+  const [savedDays, setSavedDays] = useState<Record<string, WorkoutDay>>({})
   const [week, setWeek] = useState<WorkoutWeek | null>(null)
   const [names, setNames] = useState<Array<{ kind: SessionKind; name: string }>>([])
   const [failed, setFailed] = useState(false)
@@ -81,7 +85,10 @@ export function WorkoutSessions() {
     try {
       const day = await getSessionsForDay(format(subDays(new Date(), weeksBack * 7), 'yyyy-MM-dd'))
       setWeek(day.week)
-      setSessions(await getSessionsInRange(day.week.start, day.week.end))
+      const range = await getSessionsInRange(day.week.start, day.week.end)
+      setSessions(range.sessions)
+      setWeightsDays(range.weightsDays)
+      getWorkoutDays(day.week.start, day.week.end).then((r) => setSavedDays(Object.fromEntries(r.days.map((d) => [d.date, d])))).catch(() => setSavedDays({}))
       setFailed(false)
     } catch { setFailed(true) }
     getSessionNames().then(setNames).catch(() => {})
@@ -97,7 +104,7 @@ export function WorkoutSessions() {
     <Card>
       <div style={{ padding: '10px 0 6px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
         <div>
-          <div style={cardTitle}>Classes, circuits and home workouts</div>
+          <div style={cardTitle}>Workouts</div>
           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginTop: 2 }}>
             {week ? `${week.total} ${week.total === 1 ? 'workout' : 'workouts'} ${weeksBack === 0 ? 'this week' : weeksBack === 1 ? 'last week' : ''}${week.weights && week.sessions ? ` (${week.weights} weights, ${week.sessions} other)` : ''}` : ' '}
           </div>
@@ -112,11 +119,14 @@ export function WorkoutSessions() {
         <button type="button" onClick={() => setWeeksBack((n) => Math.max(0, n - 1))} disabled={weeksBack === 0} aria-label="Next week" style={{ ...weekButton, opacity: weeksBack === 0 ? 0.3 : 1, cursor: weeksBack === 0 ? 'default' : 'pointer' }}>›</button>
       </div>
       {failed && <p style={{ ...muted, color: 'var(--color-warning)' }}>Couldn't load your sessions.</p>}
-      {!failed && sessions.length === 0 && (
-        <p style={muted}>{weeksBack === 0 ? 'Nothing logged this week yet. Log a class, a circuit, Hyrox or a DVD at home, and it counts as a workout.' : 'Nothing logged this week.'}</p>
+      {!failed && sessions.length === 0 && weightsDays.length === 0 && (
+        <p style={muted}>{weeksBack === 0 ? 'Nothing logged this week yet. Log a class, a circuit, Hyrox or a DVD at home, and it counts as a workout. Weights sessions count too.' : 'Nothing logged this week.'}</p>
       )}
       <div style={{ display: 'flex', flexDirection: 'column' }}>
-        {sessions.map((s) => <SessionRow key={s.id} s={s} onEdit={() => setEditing({ id: s.id, form: formFrom(s) })} onDelete={() => remove(s)} />)}
+        {[
+          ...weightsDays.map((date) => ({ date, node: <WeightsDayRow key={`w-${date}`} date={date} day={savedDays[date]} /> })),
+          ...sessions.map((s) => ({ date: s.date, node: <SessionRow key={s.id} s={s} onEdit={() => setEditing({ id: s.id, form: formFrom(s) })} onDelete={() => remove(s)} /> })),
+        ].sort((a, b) => b.date.localeCompare(a.date)).map((x) => x.node)}
       </div>
       <Modal open={editing !== null} onClose={() => setEditing(null)} title={editing?.id ? 'Edit session' : 'Log a session'}>
         {editing && (
@@ -175,23 +185,52 @@ export function SessionRow({ s, onEdit, onDelete }: { s: WorkoutSession; onEdit?
   )
 }
 
-/** Every session in a period: a line of totals, then each one newest first. For the History and year pages. */
-export function SessionHistory({ sessions }: { sessions: WorkoutSession[] }) {
+/** A day a weights session was done. Its sets stay in the workout builder; this is the line in the list. */
+export function WeightsDayRow({ date, day }: { date: string; day?: WorkoutDay }) {
+  const sets = day?.sets ?? []
+  const exercises = new Set(sets.map((x) => x.exercise)).size
+  const detail = sets.length > 0 ? `${exercises} ${exercises === 1 ? 'exercise' : 'exercises'} · ${sets.length} ${sets.length === 1 ? 'set' : 'sets'}` : ''
+  return (
+    <div style={{ borderTop: '1px solid var(--color-border)', padding: '10px 0' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'baseline' }}>
+        <span style={{ fontWeight: 600 }}>Weights session</span>
+        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>
+          {date === today() ? 'Today' : format(parseISO(date), date.slice(0, 4) === today().slice(0, 4) ? 'EEE d MMM' : 'EEE d MMM yyyy')}
+        </span>
+      </div>
+      {detail && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginTop: 2 }}>{detail}</div>}
+    </div>
+  )
+}
+
+/**
+ * Every workout in a period, for the History and year pages: weights days and sessions counted and listed
+ * together, newest first. renderWeightsDay can show a weights day in more detail than the plain line.
+ */
+export function WorkoutHistory({ sessions, weightsDays, renderWeightsDay }: {
+  sessions: WorkoutSession[]
+  weightsDays: string[]
+  renderWeightsDay?: (date: string) => React.ReactNode
+}) {
+  const total = sessions.length + weightsDays.length
   const minutes = sessions.reduce((n, s) => n + (s.minutes ?? 0), 0)
-  const perKind = new Map<SessionKind, number>()
-  sessions.forEach((s) => perKind.set(s.kind, (perKind.get(s.kind) ?? 0) + 1))
+  const counts = new Map<string, number>()
+  if (weightsDays.length) counts.set('Weights', weightsDays.length)
+  sessions.forEach((s) => counts.set(kindLabel(s.kind), (counts.get(kindLabel(s.kind)) ?? 0) + 1))
   const hours = Math.floor(minutes / 60)
-  const time = minutes > 0 ? `${hours > 0 ? `${hours} h ` : ''}${Math.round(minutes % 60)} min` : ''
-  const kinds = [...perKind.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${kindLabel(k)} ${n}`).join(', ')
+  const time = minutes > 0 ? `${hours > 0 ? `${hours} h ` : ''}${Math.round(minutes % 60)} min of classes and home workouts` : ''
+  const breakdown = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([label, n]) => `${label} ${n}`).join(', ')
+  const items = [
+    ...weightsDays.map((date) => ({ date, node: <React.Fragment key={`w-${date}`}>{renderWeightsDay ? renderWeightsDay(date) : <WeightsDayRow date={date} />}</React.Fragment> })),
+    ...sessions.map((s) => ({ date: s.date, node: <SessionRow key={`s-${s.id}`} s={s} /> })),
+  ].sort((a, b) => b.date.localeCompare(a.date))
   return (
     <>
       <div style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)', margin: '0 0 8px' }}>
-        {sessions.length} {sessions.length === 1 ? 'session' : 'sessions'}{time ? `, ${time} in total` : ''}
-        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginTop: 2 }}>{kinds}</div>
+        {total} {total === 1 ? 'workout' : 'workouts'}
+        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginTop: 2 }}>{[breakdown, time].filter(Boolean).join(' · ')}</div>
       </div>
-      <div style={{ maxHeight: 360, overflowY: 'auto' }}>
-        {sessions.map((s) => <SessionRow key={s.id} s={s} />)}
-      </div>
+      <div style={{ maxHeight: 360, overflowY: 'auto' }}>{items.map((x) => x.node)}</div>
     </>
   )
 }

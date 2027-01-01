@@ -91,15 +91,18 @@ router.get('/', (req: Request, res: Response) => {
   res.json({ date, sessions: withParts(rows), week: workoutsInWeek(date) })
 })
 
-// GET /api/workout-sessions/range?start=&end= — newest first
+// GET /api/workout-sessions/range?start=&end= — sessions newest first, and the days a weights session was done
 router.get('/range', (req: Request, res: Response) => {
   const { start, end } = req.query as { start?: string; end?: string }
   if (!start || !end || !DATE_RE.test(start) || !DATE_RE.test(end)) {
     res.status(400).json({ error: 'start and end (YYYY-MM-DD) are required' })
     return
   }
-  const rows = getDb().prepare('SELECT * FROM workout_sessions WHERE date >= ? AND date <= ? ORDER BY date DESC, id DESC').all(start, end) as SessionRow[]
-  res.json({ start, end, sessions: withParts(rows) })
+  const db = getDb()
+  const rows = db.prepare('SELECT * FROM workout_sessions WHERE date >= ? AND date <= ? ORDER BY date DESC, id DESC').all(start, end) as SessionRow[]
+  // The days a weights session was done, so a period's workouts can be counted and listed together
+  const weights = db.prepare("SELECT date FROM habit_logs WHERE habit_key = 'weights_session' AND value = 1 AND date >= ? AND date <= ? ORDER BY date DESC").all(start, end) as Array<{ date: string }>
+  res.json({ start, end, sessions: withParts(rows), weights_days: weights.map((w) => w.date) })
 })
 
 // GET /api/workout-sessions/names — names used before, most recent first, so a DVD or class can be picked again

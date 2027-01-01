@@ -5,9 +5,10 @@ export async function getSessionsForDay(date: string): Promise<{ sessions: Worko
   const res = await api.get<{ sessions: WorkoutSession[]; week: WorkoutWeek }>('/workout-sessions', { params: { date } })
   return res.data
 }
-export async function getSessionsInRange(start: string, end: string): Promise<WorkoutSession[]> {
-  const res = await api.get<{ sessions: WorkoutSession[] }>('/workout-sessions/range', { params: { start, end } })
-  return res.data.sessions
+/** Sessions in a period (newest first), and the days a weights session was done */
+export async function getSessionsInRange(start: string, end: string): Promise<{ sessions: WorkoutSession[]; weightsDays: string[] }> {
+  const res = await api.get<{ sessions: WorkoutSession[]; weights_days: string[] }>('/workout-sessions/range', { params: { start, end } })
+  return { sessions: res.data.sessions, weightsDays: res.data.weights_days }
 }
 /** Names used before (a DVD, a class), most recent first */
 export async function getSessionNames(): Promise<Array<{ kind: SessionKind; name: string }>> {

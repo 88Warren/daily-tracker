@@ -59,8 +59,10 @@ describe('workout sessions', () => {
   it('lists sessions in a range, and remembers names to pick again', async () => {
     await request(app).post('/api/workout-sessions').send({ date: '2026-03-02', kind: 'home', name: 'Insanity: Max Interval' })
     await request(app).post('/api/workout-sessions').send({ date: '2026-03-11', kind: 'class', name: 'Spin with Sam' })
+    getDb().prepare("INSERT INTO habit_logs (date, habit_key, value) VALUES ('2026-03-05', 'weights_session', 1), ('2026-03-06', 'weights_session', 0), ('2026-04-01', 'weights_session', 1)").run()
     const range = await request(app).get('/api/workout-sessions/range?start=2026-03-01&end=2026-03-31')
     expect(range.body.sessions.map((s: { name: string }) => s.name)).toEqual(['Spin with Sam', 'Insanity: Max Interval'])
+    expect(range.body.weights_days).toEqual(['2026-03-05'])
     const names = await request(app).get('/api/workout-sessions/names')
     expect(names.body.names).toEqual([{ kind: 'class', name: 'Spin with Sam' }, { kind: 'home', name: 'Insanity: Max Interval' }])
   })

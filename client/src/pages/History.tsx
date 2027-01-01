@@ -15,7 +15,7 @@ import { getTrends } from '../api/trends'
 import { getYearlyGoals, getParkruns } from '../api/goals'
 import { getWorkoutDays } from '../api/workouts'
 import { getSessionsInRange } from '../api/workoutSessions'
-import { SessionHistory } from '../components/WorkoutSessions'
+import { WeightsDayRow, WorkoutHistory } from '../components/WorkoutSessions'
 import { getBooks } from '../api/books'
 import { getCustomGoals, getCustomGoalHistory } from '../api/customGoals'
 import { getFitnessHistory } from '../api/fitnessGoals'
@@ -76,6 +76,7 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
   const [yearly, setYearly]   = useState<YearlyGoal[]>([])
   const [workoutDays, setWorkoutDays] = useState<WorkoutDay[]>([])
   const [sessions, setSessions] = useState<WorkoutSession[]>([])
+  const [weightsDays, setWeightsDays] = useState<string[]>([])
   const [parkruns, setParkruns] = useState<ParkrunEntry[]>([])
   const [books, setBooks] = useState<Book[]>([])
   const [loading, setLoading] = useState(true)
@@ -103,7 +104,7 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
         getTrends(start, end),
         getYearlyGoals(ref.getFullYear(), { start, end }),
         getWorkoutDays(start, end).catch(() => ({ days: [] as WorkoutDay[] })),
-        getSessionsInRange(start, end).catch(() => [] as WorkoutSession[]),
+        getSessionsInRange(start, end).catch(() => ({ sessions: [] as WorkoutSession[], weightsDays: [] as string[] })),
         getParkruns({ start, end }).catch(() => ({ parkruns: [] as ParkrunEntry[] })),
         getBooks().catch(() => ({ books: [] as Book[] })),
         !fixedMode ? getCustomGoalHistory(start, end).catch(() => [] as CustomGoalHistory[]) : Promise.resolve([] as CustomGoalHistory[]),
@@ -113,7 +114,8 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
       setFitness(fit)
       setData(trends)
       setWorkoutDays(wDays.days)
-      setSessions(sessionList)
+      setSessions(sessionList.sessions)
+      setWeightsDays(sessionList.weightsDays)
       setParkruns(pRuns.parkruns)
       setBooks(bookList.books.filter((b) => b.status === 'Finished'))
       let list = goals.goals
@@ -203,7 +205,7 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
 
   // New accounts: leave out a chart until the account has data for it
   const show = (k: keyof NonNullable<TrendsResponse['has']>) => !isNew || !data?.has || data.has[k]
-  const anything = !isNew || sessions.length > 0 || myGoals.length > 0 || fitness.length > 0 || yearly.length > 0 || parkruns.length > 0 || books.length > 0
+  const anything = !isNew || sessions.length > 0 || weightsDays.length > 0 || myGoals.length > 0 || fitness.length > 0 || yearly.length > 0 || parkruns.length > 0 || books.length > 0
     || (!!data?.has && Object.values(data.has).some(Boolean))
   return (
     <main style={layoutStyle}>
@@ -359,27 +361,23 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
               <EmptyMsg msg={fixedMode ? 'Add a yearly goal in Settings and it will show up here.' : 'Add a goal in Settings, or add past data above, and your history will build up here.'} />
             </Card>
           )}
-          {/* ── Saved workouts ── */}
-          {show('workouts') && (
+          {/* ── Workouts: weights days and classes, circuits and home workouts (including Apple Health and Garmin), counted and listed together ── */}
+          {(show('workouts') || sessions.length > 0 || weightsDays.length > 0) && (
             <Card>
               <PanelHeader title="Workouts" />
-              {workoutDays.length === 0 ? (
-                <EmptyMsg msg="No saved workouts in this period." />
+              {sessions.length === 0 && weightsDays.length === 0 && workoutDays.length === 0 ? (
+                <EmptyMsg msg="No workouts in this period." />
               ) : (
-                <div style={{ maxHeight: 360, overflowY: 'auto' }}>
-                  {workoutDays.map((d) => (
-                    <WorkoutDayRow key={d.date} day={d} />
-                  ))}
-                </div>
+                <WorkoutHistory
+                  sessions={sessions}
+                  // A day saved in the workout builder shows its sets. A day only ticked as done is a plain line.
+                  weightsDays={[...new Set([...weightsDays, ...workoutDays.filter((d) => d.sets.length > 0).map((d) => d.date)])]}
+                  renderWeightsDay={(date) => {
+                    const day = workoutDays.find((d) => d.date === date)
+                    return day ? <WorkoutDayRow day={day} /> : <WeightsDayRow date={date} />
+                  }}
+                />
               )}
-            </Card>
-          )}
-
-          {/* ── Classes, circuits and home workouts, including ones from Apple Health and Garmin ── */}
-          {sessions.length > 0 && (
-            <Card>
-              <PanelHeader title="Classes, circuits and home workouts" />
-              <SessionHistory sessions={sessions} />
             </Card>
           )}
           {/* ── Weight ── */}
