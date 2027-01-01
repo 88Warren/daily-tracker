@@ -114,7 +114,7 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
       let list = goals.goals
       if (mode === 'year' && ref.getFullYear() === new Date().getFullYear()) {
         const custom = await getCustomGoals().catch(() => null)
-        const mine = (custom?.goals ?? []).filter((g) => g.period === 'year' && (g.stopped_year == null || ref.getFullYear() < g.stopped_year)).map((g) => ({
+        const mine = (custom?.goals ?? []).filter((g) => g.period === 'year' && g.input_type !== 'weight' && (g.stopped_year == null || ref.getFullYear() < g.stopped_year)).map((g) => ({
           id: g.id, year: ref.getFullYear(), goal_key: `custom_${g.id}`, target: g.target, direction: g.direction,
           label: g.label, unit: g.unit, q1: g.q1, q2: g.q2, q3: g.q3, q4: g.q4, current: g.current,
         }) as YearlyGoal)

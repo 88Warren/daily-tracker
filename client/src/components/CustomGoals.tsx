@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { format } from 'date-fns'
+import { endOfMonth, format, startOfMonth } from 'date-fns'
 import { Card } from './Card'
 import { ProgressRing, RING_SIZE, RING_STROKE } from './ProgressRing'
 import type { CardItem } from './CardGrid'
@@ -8,6 +8,7 @@ import { logMetric } from '../api/metrics'
 import { btnGold, btnGoldOutline, cardTitle } from '../styles/buttons'
 import type { CustomGoal, GoalDirection, GoalDisplay, GoalSession } from '../types'
 import { useWeightEntry } from './WeightInput'
+import { WeightHistoryCard } from './WeightHistory'
 import { formatWeight, formatWeightDiff } from '../utils/units'
 
 const round1 = (n: number) => Math.round(n * 10) / 10
@@ -18,6 +19,8 @@ export function useCustomGoals() {
   const date = format(new Date(), 'yyyy-MM-dd')
   const [goals, setGoals] = useState<CustomGoal[]>([])
   const [pending, setPending] = useState<Set<number>>(new Set())
+  // Goes up each time a weight is logged, so the weigh-in lists reload
+  const [weightLogs, setWeightLogs] = useState(0)
 
   const load = useCallback(
     () => getCustomGoals(date).then((r) => setGoals(r.goals)).catch(() => {}),
@@ -62,11 +65,13 @@ export function useCustomGoals() {
     await resetQuitGoal(id)
     await load()
   }
-  async function logWeight(kg: number) {
-    await logMetric({ date, weight_kg: kg })
+  /** A weigh-in for today, or for an earlier date */
+  async function logWeight(kg: number, on: string = date) {
+    await logMetric({ date: on, weight_kg: kg })
+    setWeightLogs((n) => n + 1)
     await load()
   }
-  return { goals, pending, log, addSession, removeSession, reset, logWeight }
+  return { goals, pending, log, addSession, removeSession, reset, logWeight, weightLogs }
 }
 
 // ── Visual (ring / bar / number) ──────────────────────────────────────────────
@@ -459,15 +464,20 @@ function QuitCard({ goal, onReset }: { goal: CustomGoal; onReset: () => Promise<
   )
 }
 
-function WeightCard({ goal, onLog }: { goal: CustomGoal; onLog: (kg: number) => Promise<void> }) {
+function WeightCard({ goal, onLog }: { goal: CustomGoal; onLog: (kg: number, date: string) => Promise<void> }) {
   // Weights are kept in kg and shown in the chosen unit
   const entry = useWeightEntry()
   const unit = entry.unit
   const [busy, setBusy] = useState(false)
+  const today = format(new Date(), 'yyyy-MM-dd')
+  // Today unless you are filling in an earlier weigh-in
+  const [on, setOn] = useState(today)
+  const [pastDate, setPastDate] = useState(false)
+  const dateOk = /^\d{4}-\d{2}-\d{2}$/.test(on) && on <= today
   const latest = goal.latest_weight ?? null
   const start = goal.start_value ?? latest
   const kg = entry.kg ?? NaN
-  const valid = !isNaN(kg) && kg >= 20 && kg <= 400
+  const valid = !isNaN(kg) && kg >= 20 && kg <= 400 && dateOk
   // 0 at the starting weight, 1 at the target, whichever way the weight needs to move
   const progress = latest !== null && start !== null && start !== goal.target
     ? Math.max(0, Math.min(1, (start - latest) / (start - goal.target)))
@@ -477,33 +487,42 @@ function WeightCard({ goal, onLog }: { goal: CustomGoal; onLog: (kg: number) => 
   async function save() {
     if (!valid || busy) return
     setBusy(true)
-    try { await onLog(kg); entry.clear() } finally { setBusy(false) }
+    try { await onLog(kg, on); entry.clear() } finally { setBusy(false) }
   }
+  const status = latest === null ? 'Log your weight to start' : reached ? 'Goal reached' : `${away} to go`
   return (
     <Card style={{ opacity: busy ? 0.65 : 1 }}>
       <div style={{ padding: '10px 0 8px' }}>
         <div style={cardTitle}>{goal.label}</div>
       </div>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 4, fontVariantNumeric: 'tabular-nums' }}>
-        <span style={{ fontSize: unit === 'st' ? 'var(--text-xl)' : 'var(--text-2xl)', fontWeight: 700, lineHeight: 1 }}>{latest !== null ? formatWeight(latest, unit) : '–'}</span>
-        <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)' }}>now · goal {formatWeight(goal.target, unit)}</span>
+      <div style={{ fontSize: 'var(--text-xl)', fontWeight: 700, lineHeight: 1.1, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+        {latest !== null ? formatWeight(latest, unit) : '–'}
       </div>
       <div style={{ height: 6, borderRadius: 3, backgroundColor: 'var(--color-border)', overflow: 'hidden', margin: '10px 0 6px' }}>
         <div style={{ height: '100%', width: `${progress * 100}%`, backgroundColor: 'var(--color-accent)', borderRadius: 3, transition: 'width var(--transition-fast)' }} />
       </div>
       <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginBottom: 12 }}>
-        {latest === null ? 'Log your weight to start' : reached ? 'Goal reached' : `${away} to go`}
+        {status} · goal {formatWeight(goal.target, unit)}
       </div>
+      {pastDate && (
+        <input type="date" value={on} max={today} onChange={(e) => setOn(e.target.value)} aria-label="Date weighed" style={{ ...inputStyle, padding: '8px 10px', marginBottom: 8 }} />
+      )}
       <div style={{ display: 'flex', gap: 8 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
-          {entry.fields({ style: { ...inputStyle, minWidth: 0 }, onEnter: save, label: "Today's weight", placeholder: `Today, ${unit}` })}
+          {entry.fields({ style: { ...inputStyle, minWidth: 0 }, onEnter: save, label: on === today ? "Today's weight" : `Weight on ${on}`, placeholder: unit === 'st' ? undefined : unit })}
         </div>
         <button onClick={save} disabled={!valid || busy} style={{ ...btnGold, width: 'auto', padding: '10px 14px', opacity: valid && !busy ? 1 : 0.5 }}>Save</button>
       </div>
+      <button
+        type="button"
+        onClick={() => { setPastDate((v) => !v); setOn(today) }}
+        style={{ background: 'none', border: 0, padding: '8px 0 0', fontFamily: 'var(--font-sans)', fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', textDecoration: 'underline', cursor: 'pointer' }}
+      >
+        {pastDate ? 'Use today' : 'Log an earlier date'}
+      </button>
     </Card>
   )
 }
-
 function specialCard(g: CustomGoal, c: CustomGoalsState): CardItem | null {
   if (g.input_type === 'mood') {
     return { id: customId(g), node: <MoodCard goal={g} pending={c.pending.has(g.id)} onLog={(v) => c.log(g.id, { value: v })} /> }
@@ -562,16 +581,18 @@ export function customWeekItems(c: CustomGoalsState): CardItem[] {
         />
       ),
     }))
-  const weekly = c.goals.filter((g) => g.period === 'week').map((g) => (g.fed_by_id !== null ? fedCard(g) : loggableCard(g, c, g.current, g.target)))
+  const weekly = c.goals.filter((g) => g.period === 'week').map((g) => specialCard(g, c) ?? (g.fed_by_id !== null ? fedCard(g) : loggableCard(g, c, g.current, g.target)))
   return [...rolledUp, ...weekly]
 }
 
 /** Month: your monthly goals, which you log here, then yearly goals (manual ones can be logged here; fed ones show this month's amount). */
 export function customMonthItems(c: CustomGoalsState): CardItem[] {
-  const monthly = c.goals.filter((g) => g.period === 'month').map((g) => (g.fed_by_id !== null ? fedCard(g, 'This month') : loggableCard(g, c, g.current, g.target, 'This month')))
+  const monthly = c.goals.filter((g) => g.period === 'month').map((g) => specialCard(g, c) ?? (g.fed_by_id !== null ? fedCard(g, 'This month') : loggableCard(g, c, g.current, g.target, 'This month')))
   const yearly = c.goals
     .filter((g) => g.period === 'year')
     .map((g) => {
+      const special = specialCard(g, c)
+      if (special) return special
       const month = round1(g.month_total ?? 0)
       const amount = `${month}${g.unit ? ` ${g.unit}` : ''} this month`
       if (g.fed_by_id === null) return loggableCard(g, c, g.current, g.target, amount)
@@ -589,7 +610,14 @@ export function customMonthItems(c: CustomGoalsState): CardItem[] {
         ),
       }
     })
-  return [...monthly, ...yearly]
+  // Every weigh-in this month for each body weight goal, however often it repeats
+  const now = new Date()
+  const weighIns: CardItem[] = c.goals.filter((g) => g.input_type === 'weight').map((g) => ({
+    id: `custom:${g.id}:weigh-ins`,
+    size: 'full' as const,
+    node: <WeightHistoryCard goal={g} start={format(startOfMonth(now), 'yyyy-MM-dd')} end={format(endOfMonth(now), 'yyyy-MM-dd')} subtitle={format(now, 'MMMM yyyy')} refreshKey={c.weightLogs} />,
+  }))
+  return [...monthly, ...yearly, ...weighIns]
 }
 
 const inputStyle: React.CSSProperties = {

@@ -47,10 +47,12 @@ const todayIso = () => {
  * Adding a goal in two steps: pick a suggestion (or start from nothing), then say how it is logged,
  * how often it repeats, what the goal is and whether to remind you.
  */
-export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
+export function AddGoalFlow({ period, feeders, hasWeightGoal = false, onCreate, onDone, onCancel }: {
   /** The period of the card "Add goal" was pressed on. It starts selected and can be changed. */
   period: GoalPeriod
   feeders: CustomGoal[]
+  /** There is only ever one body weight goal: edit it in Settings to change the target or switch between losing and gaining */
+  hasWeightGoal?: boolean
   /** Creates one goal and returns it. Called more than once when a goal is broken down into shorter ones. */
   onCreate: Create
   /** Everything was created */
@@ -138,7 +140,7 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
     const kmSuggestion = !!t && isMilesUnit(t.unit) && km
     setUnit(kmSuggestion ? 'km' : t?.unit ?? '')
     // A suggestion brings its own sensible repeat; a custom goal keeps the card's
-    setChosenPeriod(t?.period ?? period)
+    setChosenPeriod(t?.input_type === 'weight' ? period : t?.period ?? period)
     setInputType(type)
     setDirection(t?.direction ?? 'above')
     setTarget(t ? (t.target > 0 ? String(kmSuggestion ? Math.round(fromMiles(t.target, 'km')) : t.target) : '') : '1')
@@ -151,9 +153,10 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
     setStep('setup')
   }
 
-  // quit, mood and body weight goals are always tracked day by day
+  // quit, mood and body weight have their own cards. Quit and mood are always tracked day by day; body weight can repeat daily, weekly, monthly or yearly.
   const special = inputType === 'quit' || inputType === 'mood' || inputType === 'weight'
-  const effectivePeriod: GoalPeriod = special ? 'day' : chosenPeriod
+  const dailyOnly = inputType === 'quit' || inputType === 'mood'
+  const effectivePeriod: GoalPeriod = dailyOnly ? 'day' : chosenPeriod
 
   function chooseType(next: GoalInputType) {
     setInputType(next)
@@ -162,7 +165,7 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
     else if (next === 'mood') { setUnit('') }
     else if (next === 'both') { if (inputType === 'quit' || inputType === 'weight') setTarget('3'); if (unit.trim() === '') setUnit('sessions'); setDirection('above') }
     else { if (inputType === 'quit' || inputType === 'weight') { setUnit(''); setTarget('1') }; if (next === 'toggle') setDirection('above') }
-    setReminder((r) => (r.time ? defaultReminder(next === 'quit' || next === 'mood' || next === 'weight' ? 'day' : chosenPeriod) : r))
+    setReminder((r) => (r.time ? defaultReminder(next === 'quit' || next === 'mood' ? 'day' : chosenPeriod) : r))
   }
 
   function chooseRepeat(next: GoalPeriod) {
@@ -177,6 +180,7 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
       ...c,
       goals: c.goals
         .filter((g) => !g.builtin || (showBuiltIns && features?.some((f) => f.key === g.builtin)))
+        .filter((g) => !(hasWeightGoal && g.input_type === 'weight'))
         .filter((g) => !q || g.label.toLowerCase().includes(q) || c.name.toLowerCase().includes(q)),
     }))
     .filter((c) => c.goals.length > 0)
@@ -357,7 +361,7 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
       <div style={fieldStyle}>
         <span style={fieldLabel}>What do you want to track?</span>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {TYPES.filter((o) => typeOptions.includes(o.value) || (custom && moreTypes && MORE_TYPES.includes(o.value))).map((o) => (
+          {TYPES.filter((o) => !(hasWeightGoal && o.value === 'weight')).filter((o) => typeOptions.includes(o.value) || (custom && moreTypes && MORE_TYPES.includes(o.value))).map((o) => (
             <button
               key={o.value} type="button" onClick={() => chooseType(o.value)} aria-pressed={o.value === inputType}
               style={{ ...typeCard, ...(o.value === inputType ? typeCardOn : null) }}
@@ -369,15 +373,15 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
         </div>
       {custom && (
           <button type="button" onClick={() => setMoreTypes((m) => !m)} aria-expanded={moreTypes} style={{ background: 'none', border: 0, padding: 0, color: 'var(--color-text-muted)', fontSize: 'var(--text-xs)', textDecoration: 'underline', cursor: 'pointer', textAlign: 'left', fontFamily: 'var(--font-sans)' }}>
-            {moreTypes ? 'Fewer types' : 'More types: quit, mood, body weight'}
+            {moreTypes ? 'Fewer types' : hasWeightGoal ? 'More types: quit, mood' : 'More types: quit, mood, body weight'}
           </button>
         )}
       </div>
       )}
 
-      {!special && (
+      {!dailyOnly && (
         <div style={fieldStyle}>
-          <span style={fieldLabel}>Repeat</span>
+          <span style={fieldLabel}>{inputType === 'weight' ? 'How often I weigh in' : 'Repeat'}</span>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
             {PERIODS.map((p) => (
               <button key={p.value} type="button" onClick={() => chooseRepeat(p.value)} style={p.value === chosenPeriod ? chipOn : chipOff}>{p.label}</button>
@@ -410,7 +414,7 @@ export function AddGoalFlow({ period, feeders, onCreate, onDone, onCancel }: {
         <label style={fieldStyle}>
           <span style={fieldLabel}>Target weight ({units.weight === 'st' ? 'st, lb' : units.weight})</span>
           {weightEntry.fields({ style: inputStyle, label: 'Target weight' })}
-          <span style={{ ...muted, fontSize: 'var(--text-xs)' }}>Progress is measured from your latest logged weight. Log your weight on the goal card.</span>
+          <span style={{ ...muted, fontSize: 'var(--text-xs)' }}>Progress is measured from your latest logged weight. Log your weight on the goal card whenever you weigh in.</span>
         </label>
       )}
 

@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express'
 import { getDb } from '../db/database'
-import { GoalRow, SOURCES, cleanExtras, goalDays, isSource, parseExtras, INPUT_TYPES, DAILY_ONLY_TYPES, isoLocal, parseDate, weekBounds, withProgress, daysBetween } from '../utils/customGoals'
+import { GoalRow, SOURCES, cleanExtras, goalDays, isSource, parseExtras, INPUT_TYPES, DAILY_ONLY_TYPES, OWN_CARD_TYPES, isoLocal, parseDate, weekBounds, withProgress, daysBetween } from '../utils/customGoals'
 
 const router = Router()
 
@@ -219,10 +219,11 @@ function checkFeeder(period: string, fedBy: unknown): string | null {
 router.post('/', (req: Request, res: Response) => {
   const db = getDb()
   const body = (req.body ?? {}) as Record<string, unknown>
-  // Quit, mood and body weight goals live on the Today page: one a day, never rolled up into a week
-  const special = DAILY_ONLY_TYPES.includes(body.input_type as string)
+  // Quit and mood goals live on the Today page: one a day, never rolled up into a week.
+  // Body weight can repeat daily, weekly, monthly or yearly, and is never rolled up.
+  const special = OWN_CARD_TYPES.includes(body.input_type as string)
   if (special) {
-    body.period = 'day'
+    if (DAILY_ONLY_TYPES.includes(body.input_type as string) || !body.period) body.period = 'day'
     body.rollup = false
     if (body.input_type === 'mood' && !('target' in body)) body.target = 1
     if (body.input_type === 'quit' && !('quit_since' in body)) body.quit_since = isoLocal(new Date())
@@ -254,6 +255,10 @@ router.post('/', (req: Request, res: Response) => {
   const reminderError = checkReminderDays(body.period as string, fields.remind_days)
   if (reminderError) { res.status(400).json({ error: reminderError }); return }
   if (fields.remind_days && !fields.remind_time) { res.status(400).json({ error: 'remind_days needs a remind_time' }); return }
+  if (body.input_type === 'weight' && db.prepare("SELECT 1 FROM custom_goals WHERE input_type = 'weight'").get()) {
+    res.status(409).json({ error: 'You already have a body weight goal. Edit it to change the target or switch between losing and gaining.' })
+    return
+  }
   if (body.input_type === 'weight' && !('start_value' in body)) {
     // Start from the latest weight logged, so progress is measured from where the goal began
     const latest = db.prepare('SELECT weight_kg FROM body_metrics WHERE weight_kg IS NOT NULL ORDER BY date DESC LIMIT 1').get() as { weight_kg: number } | undefined
@@ -273,7 +278,7 @@ router.post('/', (req: Request, res: Response) => {
   res.status(201).json(row)
 })
 
-// PUT /api/custom-goals/:id  — partial update (period cannot change)
+// PUT /api/custom-goals/:id  — partial update. The period cannot change, except for body weight goals (daily, weekly, monthly or yearly).
 router.put('/:id', (req: Request, res: Response) => {
   const db = getDb()
   const id = parseId(req)
@@ -283,10 +288,18 @@ router.put('/:id', (req: Request, res: Response) => {
   const body = (req.body ?? {}) as Record<string, unknown>
   const { error, fields } = validate(body, true)
   if (error) { res.status(400).json({ error }); return }
+  if ('period' in body && body.period !== existing.period) {
+    if (existing.input_type !== 'weight') { res.status(400).json({ error: 'How often a goal repeats cannot be changed. Add a new goal instead.' }); return }
+    if (!PERIODS.includes(body.period as string)) { res.status(400).json({ error: 'period must be day, week, month or year' }); return }
+    fields.period = body.period as string
+    // Reminder days mean different things for each repeat, so they start again unless new ones are sent
+    if (!('remind_days' in fields)) fields.remind_days = null
+  }
+  const period = (fields.period as string | undefined) ?? existing.period
   if ('remind_days' in fields || 'remind_time' in fields) {
     const days = 'remind_days' in fields ? fields.remind_days : existing.remind_days
     const time = 'remind_time' in fields ? fields.remind_time : existing.remind_time
-    const reminderError = checkReminderDays(existing.period, days)
+    const reminderError = checkReminderDays(period, days)
     if (reminderError) { res.status(400).json({ error: reminderError }); return }
     if (days && !time) { res.status(400).json({ error: 'remind_days needs a remind_time' }); return }
   }
@@ -317,7 +330,7 @@ router.put('/:id', (req: Request, res: Response) => {
   }
   // Counter, yes/no and amount goals can swap between each other. Quit, mood and body weight goals keep their type.
   if ('input_type' in fields && fields.input_type !== existing.input_type
-      && (DAILY_ONLY_TYPES.includes(existing.input_type) || DAILY_ONLY_TYPES.includes(fields.input_type as string))) {
+      && (OWN_CARD_TYPES.includes(existing.input_type) || OWN_CARD_TYPES.includes(fields.input_type as string))) {
     res.status(400).json({ error: 'Quit, mood and body weight goals cannot change how they are logged. Add a new goal instead.' })
     return
   }
@@ -325,6 +338,11 @@ router.put('/:id', (req: Request, res: Response) => {
     const feederError = checkFeeder(existing.period, body.fed_by_id)
     if (feederError) { res.status(400).json({ error: feederError }); return }
     fields.fed_by_id = (body.fed_by_id as number | null) ?? null
+  }
+  if (existing.input_type === 'weight' && 'direction' in fields && fields.direction !== existing.direction && !('start_value' in body)) {
+    // Switching between losing and gaining starts again from the latest weight, so the progress bar is measured from there
+    const latest = db.prepare('SELECT weight_kg FROM body_metrics WHERE weight_kg IS NOT NULL ORDER BY date DESC LIMIT 1').get() as { weight_kg: number } | undefined
+    fields.start_value = latest?.weight_kg ?? null
   }
   const keys = Object.keys(fields)
   if (keys.length > 0) {

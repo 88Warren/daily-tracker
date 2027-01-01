@@ -26,7 +26,7 @@ import { ExtrasFields, NO_EXTRAS, extrasValid } from '../components/GoalExtras'
 import { ReminderFields } from '../components/ReminderFields'
 import { getBackupInfo, runBackupNow } from '../api/backup'
 import type { BackupInfo } from '../api/backup'
-import { getCustomGoals, createCustomGoal, updateCustomGoal, getGoalSources } from '../api/customGoals'
+import { getCustomGoals, createCustomGoal, updateCustomGoal, deleteCustomGoal, getGoalSources } from '../api/customGoals'
 import type { GoalSource } from '../api/customGoals'
 import { useLayout } from '../components/LayoutContext'
 import { cardsFor } from '../cardCatalog'
@@ -237,6 +237,17 @@ export function Settings() {
     .filter((c) => !notOwner || !['day:steps', 'day:sleep', 'week:steps', 'week:sleep'].includes(c.id))
     .map((c) => ({ id: c.id, label: distanceLabel(c.label, units.distance) }))
 
+  async function removeGoal(g: CustomGoal) {
+    const kept = g.input_type === 'weight' ? 'Your logged weights are kept.' : 'Everything logged for it is deleted too.'
+    if (!window.confirm(`Delete "${g.label}"? ${kept}`)) return
+    try {
+      await deleteCustomGoal(g.id)
+      setCustomEdits((prev) => { const next = { ...prev }; delete next[g.id]; return next })
+      await reloadCustom()
+    } catch {
+      window.alert("Couldn't delete the goal. Try again.")
+    }
+  }
   function editGoal(id: number, patch: CustomGoalInput) {
     setCustomEdits((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }))
   }
@@ -418,6 +429,7 @@ export function Settings() {
               goals={[...goalsFor('day'), ...goalsFor('week'), ...goalsFor('month')]}
               feeders={feeders}
               onChange={editGoal}
+              onDelete={removeGoal}
               hidden={hiddenIds}
               onToggleHidden={toggleHidden}
               emptyText="No goals yet. Add your first one."
@@ -589,6 +601,7 @@ export function Settings() {
               goals={goalsFor('year')}
               feeders={feeders}
               onChange={editGoal}
+              onDelete={removeGoal}
               hidden={hiddenIds}
               onToggleHidden={toggleHidden}
             />
@@ -721,7 +734,7 @@ export function Settings() {
 
       <Modal open={addPeriod !== null} onClose={() => setAddPeriod(null)} title="New goal">
         {addPeriod && (
-          <AddGoalFlow period={addPeriod} feeders={feeders} onCreate={handleCreate} onDone={handleAddDone} onCancel={() => setAddPeriod(null)} />
+          <AddGoalFlow period={addPeriod} feeders={feeders} hasWeightGoal={customGoals.some((g) => g.input_type === 'weight')} onCreate={handleCreate} onDone={handleAddDone} onCancel={() => setAddPeriod(null)} />
         )}
       </Modal>
     </main>
@@ -786,11 +799,12 @@ function VisibilityList({ rows, hidden, onToggle }: {
 
 // ── Custom goal list + editor ─────────────────────────────────────────────────
 
-function CustomGoalList({ title, goals, feeders, onChange, hidden, onToggleHidden, emptyText }: {
+function CustomGoalList({ title, goals, feeders, onChange, onDelete, hidden, onToggleHidden, emptyText }: {
   title?: string
   goals: CustomGoal[]
   feeders: CustomGoal[]
   onChange: (id: number, patch: CustomGoalInput) => void
+  onDelete: (goal: CustomGoal) => void
   hidden: Set<string>
   onToggleHidden: (id: string) => void
   emptyText?: string
@@ -803,7 +817,7 @@ function CustomGoalList({ title, goals, feeders, onChange, hidden, onToggleHidde
       {title && <div style={{ ...labelStyle, fontWeight: 700 }}>{title}</div>}
       {goals.map((g) => (
         <GoalRow
-          key={g.id} goal={g} feeders={feeders} onChange={(patch) => onChange(g.id, patch)}
+          key={g.id} goal={g} feeders={feeders} onChange={(patch) => onChange(g.id, patch)} onDelete={() => onDelete(g)}
           shown={!hidden.has(`custom:${g.id}`)} onToggleShown={() => onToggleHidden(`custom:${g.id}`)}
         />
       ))}
@@ -822,7 +836,7 @@ function goalSummary(g: CustomGoal, shown: boolean, weightUnit: WeightUnit): str
     : g.input_type === 'toggle' ? `${n(g.target)} ${g.period === 'day' ? 'done' : 'days done'}`
     : g.input_type === 'both' ? `${n(g.target)} ${g.unit || 'sessions'} and ${n(g.amount_target ?? 0)}${g.amount_unit ? ` ${g.amount_unit}` : ''}`
     : `${g.direction === 'below' ? 'Under ' : ''}${n(g.target)}${unit}${g.source_label ? ` from ${g.source_label}` : ''}`
-  const when = g.input_type === 'quit' || g.input_type === 'mood' || g.input_type === 'weight' ? '' : `${PERIOD_NOUN[g.period][0].toUpperCase()}${PERIOD_NOUN[g.period].slice(1)} · `
+  const when = g.input_type === 'quit' || g.input_type === 'mood' ? '' : `${PERIOD_NOUN[g.period][0].toUpperCase()}${PERIOD_NOUN[g.period].slice(1)} · `
   const parts = [`${when}${what}`]
   if (g.fed_by_id !== null) parts.push('added up from a shorter goal')
   if (g.remind_time) parts.push(`reminder ${g.remind_time}${g.period === 'day' && g.remind_days ? ` (${g.remind_days.split(',').map((d) => DAYS_SHORT[Number(d)]).join(' ')})` : ''}`)
@@ -869,10 +883,11 @@ function WeightTargetField({ kg, onChange }: { kg: number; onChange: (kg: number
 }
 
 /** A goal as one line. Tap it to open it for editing. */
-function GoalRow({ goal, feeders, onChange, shown, onToggleShown }: {
+function GoalRow({ goal, feeders, onChange, onDelete, shown, onToggleShown }: {
   goal: CustomGoal
   feeders: CustomGoal[]
   onChange: (patch: CustomGoalInput) => void
+  onDelete: () => void
   shown: boolean
   onToggleShown: () => void
 }) {
@@ -893,6 +908,12 @@ function GoalRow({ goal, feeders, onChange, shown, onToggleShown }: {
       {open && (
         <div style={{ padding: '0 14px 14px' }}>
           <GoalEditor goal={goal} feeders={feeders} onChange={onChange} shown={shown} onToggleShown={onToggleShown} />
+          <button
+            type="button" onClick={onDelete}
+            style={{ marginTop: 12, background: 'none', border: 0, padding: 0, fontFamily: 'var(--font-sans)', fontSize: 'var(--text-sm)', color: 'var(--color-warning)', textDecoration: 'underline', cursor: 'pointer' }}
+          >
+            Delete this goal
+          </button>
         </div>
       )}
     </div>
@@ -966,10 +987,20 @@ function GoalEditor({ goal, feeders, onChange, shown, onToggleShown }: {
         </Field>
       )}
       {goal.input_type === 'weight' && (
+        <Field label="How often I weigh in">
+          <Chips<GoalPeriod>
+            value={goal.period}
+            onChange={(v) => onChange({ period: v, remind_days: null })}
+            options={[{ value: 'day', label: 'Daily' }, { value: 'week', label: 'Weekly' }, { value: 'month', label: 'Monthly' }, { value: 'year', label: 'Yearly' }]}
+          />
+        </Field>
+      )}
+      {goal.input_type === 'weight' && (
         <Field label="I want to">
           <Chips<GoalDirection>
             value={goal.direction}
-            onChange={(v) => onChange({ direction: v })}
+            // The name follows, unless you have given the goal a name of your own
+            onChange={(v) => onChange({ direction: v, ...(goal.label.trim().toLowerCase() === (v === 'below' ? 'gain weight' : 'lose weight') ? { label: v === 'below' ? 'Lose weight' : 'Gain weight' } : {}) })}
             options={[{ value: 'below', label: 'Lose weight' }, { value: 'above', label: 'Gain weight' }]}
           />
         </Field>
@@ -1037,7 +1068,7 @@ function GoalEditor({ goal, feeders, onChange, shown, onToggleShown }: {
           </select>
         </Field>
       )}
-      {isYear && (
+      {isYear && goal.input_type !== 'weight' && (
         <Field label="Quarter targets (optional)">
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
             {(['q1', 'q2', 'q3', 'q4'] as const).map((q) => (

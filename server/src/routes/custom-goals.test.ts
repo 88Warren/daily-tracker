@@ -105,6 +105,51 @@ describe('custom goals: logging and roll-ups', () => {
   })
 })
 
+describe('body weight goals', () => {
+  afterEach(() => { getDb().prepare("DELETE FROM body_metrics WHERE date = '2026-03-11'").run() })
+  it('can repeat daily, weekly, monthly or yearly, and reads the latest logged weight', async () => {
+    getDb().prepare("INSERT INTO body_metrics (date, weight_kg) VALUES ('2026-03-11', 82)").run()
+    for (const period of ['day', 'week', 'month', 'year']) {
+      const res = await request(app).post('/api/custom-goals').send({ label: `Lose ${period}`, period, input_type: 'weight', unit: 'kg', target: 75, direction: 'below' })
+      expect(res.status).toBe(201)
+      expect(res.body.period).toBe(period)
+      expect(res.body.rollup).toBe(0)
+      expect(res.body.start_value).toBe(82)
+      await request(app).delete(`/api/custom-goals/${res.body.id}`) // there is only ever one body weight goal
+    }
+    await request(app).post('/api/custom-goals').send({ label: 'Lose week', period: 'week', input_type: 'weight', target: 75, direction: 'below' })
+    const list = await request(app).get(`/api/custom-goals?date=${DATE}`)
+    expect(list.body.goals.find((g: any) => g.label === 'Lose week').latest_weight).toBe(82)
+  })
+  it('allows only one, and starts progress again from the latest weight when it switches between losing and gaining', async () => {
+    getDb().prepare("INSERT INTO body_metrics (date, weight_kg) VALUES ('2026-03-11', 60)").run()
+    const first = await request(app).post('/api/custom-goals').send({ label: 'Lose', period: 'week', input_type: 'weight', target: 55, direction: 'below' })
+    expect(first.status).toBe(201)
+    const second = await request(app).post('/api/custom-goals').send({ label: 'Gain', period: 'week', input_type: 'weight', target: 65, direction: 'above' })
+    expect(second.status).toBe(409)
+    getDb().prepare("INSERT INTO body_metrics (date, weight_kg) VALUES ('2036-01-01', 52)").run()
+    try {
+      const flipped = await request(app).put(`/api/custom-goals/${first.body.id}`).send({ direction: 'above', target: 58 })
+      expect(flipped.body).toMatchObject({ direction: 'above', target: 58, start_value: 52 })
+    } finally {
+      getDb().prepare("DELETE FROM body_metrics WHERE date = '2036-01-01'").run()
+    }
+  })
+  it('can change how often it repeats later, but other goals cannot', async () => {
+    const weight = await request(app).post('/api/custom-goals').send({ label: 'Lose', period: 'day', input_type: 'weight', target: 75, direction: 'below', remind_time: '08:00', remind_days: '1,3' })
+    expect(weight.status).toBe(201)
+    const moved = await request(app).put(`/api/custom-goals/${weight.body.id}`).send({ period: 'month' })
+    expect(moved.status).toBe(200)
+    expect(moved.body).toMatchObject({ period: 'month', remind_time: '08:00', remind_days: null })
+    expect((await request(app).put(`/api/custom-goals/${weight.body.id}`).send({ period: 'soon' })).status).toBe(400)
+    const counter = await createGoal({ period: 'day', label: 'Pages', target: 5 })
+    expect((await request(app).put(`/api/custom-goals/${counter.id}`).send({ period: 'week' })).status).toBe(400)
+  })
+  it('still keeps mood goals daily', async () => {
+    const res = await request(app).post('/api/custom-goals').send({ label: 'Mood', period: 'week', input_type: 'mood' })
+    expect(res.body.period).toBe('day')
+  })
+})
 describe('built-in roll-ups', () => {
   it('counts logged runs and walks in the weekly goals (km converted to miles)', async () => {
     const db = getDb()

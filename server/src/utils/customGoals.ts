@@ -7,7 +7,10 @@ import { getDb } from '../db/database'
 export const INPUT_TYPES = ['counter', 'toggle', 'value', 'quit', 'mood', 'weight', 'both'] as const
 export type InputType = (typeof INPUT_TYPES)[number]
 /** Types that live on the Today page and have no weekly or monthly roll-up. */
-export const DAILY_ONLY_TYPES: readonly string[] = ['quit', 'mood', 'weight']
+/** Tracked one day at a time, so always a daily goal */
+export const DAILY_ONLY_TYPES: readonly string[] = ['quit', 'mood']
+/** Have their own card, and cannot be switched to another way of logging. Body weight can repeat daily, weekly, monthly or yearly. */
+export const OWN_CARD_TYPES: readonly string[] = ['quit', 'mood', 'weight']
 /** Types whose entries are one number per goal per day in custom_goal_logs. */
 export const LOGGED_TYPES: readonly string[] = ['counter', 'toggle', 'value', 'mood']
 

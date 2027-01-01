@@ -77,7 +77,7 @@ export const fromStoneLb = (st: number, lb: number) => toKg(st * LB_PER_STONE + 
 export function formatWeight(kg: number, u: WeightUnit): string {
   if (u === 'st') {
     const { st, lb } = toStoneLb(kg)
-    return lb === 0 ? `${st} st` : `${st} st ${trim(lb)} lb`
+    return lb === 0 ? `${st} st` : st === 0 ? `${trim(lb)} lb` : `${st} st ${trim(lb)} lb`
   }
   return `${trim(fromKg(kg, u))} ${u}`
 }
