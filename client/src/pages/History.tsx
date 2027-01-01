@@ -213,7 +213,8 @@ export function HistoryView({ fixedMode, header }: { fixedMode?: RangeMode; head
       {/* ── Period selector ── */}
       {!fixedMode && (
       <Card>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 0 4px' }}>
+        {/* Wraps on a very small phone, so the arrows drop below the buttons instead of going off the edge */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, padding: '8px 0 4px' }}>
           <div style={chipRowStyle}>
             {(['month', 'quarter', 'year'] as RangeMode[]).map((m) => (
               <button key={m} onClick={() => { setMode(m); setRef(new Date()) }}

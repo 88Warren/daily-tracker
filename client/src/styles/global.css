@@ -12,6 +12,17 @@ html {
   -webkit-text-size-adjust: 100%;
   color-scheme: light;
 }
+/*
+ * Nothing should make the page wider than the phone. If one thing does, mobile browsers widen the whole page to fit it,
+ * and the fixed bottom menu and pop-ups are then drawn wider than the screen and fall off the edge. "clip" (unlike
+ * "hidden") does not turn the page into a scroll container, so the sticky header still works.
+ */
+html, body { overflow-x: hidden; }
+@supports (overflow-x: clip) {
+  html, body { overflow-x: clip; }
+}
+/* Addresses and tokens have no spaces to break at, so let them wrap */
+code { overflow-wrap: anywhere; }
 
 body {
   font-family: var(--font-sans);
